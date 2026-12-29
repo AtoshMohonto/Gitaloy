@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../../includes/auth.php';
 require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/student_db.php';
+require_once __DIR__ . '/../tasks/task_db.php';
 require_once __DIR__ . '/../../includes/verses.php';
 
 requireRole(ROLE_STUDENT);
@@ -18,16 +19,7 @@ $attendance = getStudentAttendanceSummary((int) $student['id'], $yearId);
 $marks = getStudentMarksSummary((int) $student['id'], $yearId);
 $fees = getStudentFeeSummary((int) $student['id'], $yearId);
 
-$taskStmt = $pdo->prepare(
-    'SELECT t.title, t.total_marks, tr.obtained_marks, tr.completed, tr.remarks, tr.marked_at, cl.name AS class_name, su.name AS subject_name
-     FROM task_results tr
-     JOIN tasks t ON t.id = tr.task_id
-     LEFT JOIN classes cl ON cl.id = t.class_id
-     LEFT JOIN subjects su ON su.id = t.subject_id
-     WHERE tr.student_id = ? ORDER BY tr.marked_at DESC'
-);
-$taskStmt->execute([(int) $student['id']]);
-$taskResults = $taskStmt->fetchAll();
+$taskResults = getStudentTasks($student, 100);
 
 $feeStmt = $pdo->prepare(
     'SELECT f.*, fh.name AS head_name, ss.session_date
@@ -62,7 +54,7 @@ require_once __DIR__ . '/../../includes/header.php';
 <?php if (schoolUses('tasks', (int) $student['center_id'])): ?>
                 <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
                     <p class="text-sm text-slate-500"><?= t('Performance') ?></p>
-                    <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $marks['pct'] ?>%</p>
+                    <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $marks['possible'] > 0 ? num($marks['pct']) . '%' : '—' ?></p>
                     <p class="mt-1 text-xs text-slate-500"><?= t('%s of %s tasks done', num($marks['completed']), num($marks['tasks'])) ?></p>
                 </div>
 <?php endif; ?>
@@ -84,39 +76,10 @@ require_once __DIR__ . '/../../includes/header.php';
             </section>
 <?php endif; ?>
 
-<?php if (schoolUses('tasks', (int) $student['center_id'])): ?>
+<?php if (usedTaskKinds()): ?>
             <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900"><?= t('My tasks &amp; marks') ?></h2>
-                <?php if (empty($taskResults)): ?>
-                    <p class="mt-4 text-sm text-slate-500"><?= t('No tasks assigned yet.') ?></p>
-                <?php else: ?>
-                    <div class="mt-4 overflow-x-auto">
-                        <table class="w-full text-left text-sm">
-                            <thead>
-                                <tr class="text-xs text-slate-500 border-b border-emerald-100">
-                                    <th class="px-3 py-3"><?= t('Task') ?></th>
-                                    <th class="px-3 py-3"><?= t('Class / Subject') ?></th>
-                                    <th class="px-3 py-3"><?= t('Marks') ?></th>
-                                    <th class="px-3 py-3"><?= t('Completed') ?></th>
-                                    <th class="px-3 py-3"><?= t('Remarks') ?></th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-100">
-                                <?php foreach ($taskResults as $row): ?>
-                                    <tr class="bg-white">
-                                        <td class="px-3 py-3 font-semibold text-slate-800"><?= htmlspecialchars($row['title']) ?></td>
-                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars(t($row['class_name'] ?: '—')) ?> • <?= htmlspecialchars($row['subject_name'] ?: '—') ?></td>
-                                        <td class="px-3 py-3 text-slate-700"><?= number_format((float) $row['obtained_marks'], 1) ?> / <?= (int) $row['total_marks'] ?></td>
-                                        <td class="px-3 py-3">
-                                            <span class="rounded-full <?= $row['completed'] ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500' ?> px-2.5 py-0.5 text-xs font-medium"><?= $row['completed'] ? t('Yes') : t('No') ?></span>
-                                        </td>
-                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($row['remarks'] ?: '—') ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                <?php endif; ?>
+                <h2 class="text-xl font-semibold text-slate-900"><?= t('Homework and tests') ?></h2>
+                <?php studentTaskList($taskResults); ?>
             </section>
 <?php endif; ?>
 

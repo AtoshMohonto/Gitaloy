@@ -71,10 +71,17 @@ function getCenters(?int $villageId = null): array
     return $pdo->query('SELECT * FROM centers ORDER BY name')->fetchAll();
 }
 
+/** Classes for everyone, then those the user's own schools wrote themselves (with the school's name, except for its teacher). */
 function getClasses(): array
 {
-    $pdo = getDbConnection();
-    return $pdo->query('SELECT * FROM classes ORDER BY name')->fetchAll();
+    $rows = getDbConnection()->query('SELECT cl.*, c.name AS center_name FROM classes cl LEFT JOIN centers c ON c.id = cl.center_id
+        WHERE cl.center_id IS NULL OR ' . centerScopeSql('cl.center_id') . ' ORDER BY cl.center_id IS NOT NULL, cl.name')->fetchAll();
+    foreach ($rows as &$row) {
+        if ($row['center_id'] && !isTeacher()) {
+            $row['name'] .= ' — ' . $row['center_name'];
+        }
+    }
+    return $rows;
 }
 
 function getSubjects(): array
@@ -386,7 +393,8 @@ const SCHOOL_OPTIONS = [
     'fees' => ['Fees', 'Admission and monthly fees'],
     'verses' => ['Gita verses', 'Who knows which verse by heart'],
     'syllabus' => ['Syllabus', 'What is taught, books and homework'],
-    'tasks' => ['Tests, tasks and marks', 'When tests are taken or marks are given'],
+    'homework' => ['Homework', 'Give work and tick who did it'],
+    'tasks' => ['Tests and marks', 'When tests are taken or marks are given'],
     'weekly' => ['Weekly result', 'Attendance, new verses and marks of each week'],
     'learning' => ['Step-by-step learning', 'Lessons students do on the phone'],
     'instruments' => ['Instruments', 'List of harmonium, tabla and others'],
@@ -490,6 +498,36 @@ function dateText(?string $date): string
     }
     $months = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
     return num(date('j', $time)) . ' ' . $months[(int) date('n', $time) - 1] . ' ' . num(date('Y', $time));
+}
+
+/** Friday, 1 January 2027 */
+function dayText(string $date): string
+{
+    return t(date('l', strtotime($date))) . ', ' . dateText($date);
+}
+
+const WEEK_DAYS = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+
+/** Class days of a school from centers.class_day ("Monday,Friday"); Friday when nothing is written. */
+function classDays(?string $stored): array
+{
+    return array_values(array_intersect(WEEK_DAYS, explode(',', (string) $stored))) ?: ['Friday'];
+}
+
+function classDaysText(?string $stored): string
+{
+    return implode(', ', array_map('t', classDays($stored)));
+}
+
+/** The next date with a class, today included unless $afterToday. */
+function nextClassDate(?string $stored, bool $afterToday = false): string
+{
+    for ($i = $afterToday ? 1 : 0; ; $i++) {
+        $date = date('Y-m-d', strtotime("+$i days"));
+        if (in_array(date('l', strtotime($date)), classDays($stored), true)) {
+            return $date;
+        }
+    }
 }
 
 /** "January 2027" from "2027-01" */

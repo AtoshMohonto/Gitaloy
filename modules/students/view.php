@@ -4,6 +4,8 @@ require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/student_db.php';
 require_once __DIR__ . '/../updates/updates_db.php';
 require_once __DIR__ . '/../../includes/verses.php';
+require_once __DIR__ . '/../tasks/task_db.php';
+require_once __DIR__ . '/../performance/performance_db.php';
 
 requireAuth();
 if (!isStudent()) {
@@ -99,6 +101,12 @@ $attendanceHistory = $historyStmt->fetchAll();
 list($village, $upazila, $district, $division) = geoLabels($student);
 $classUpdates = getClassUpdatesForStudent((int) $student['center_id'], !empty($student['class_id']) ? (int) $student['class_id'] : null, 10);
 
+$place = null; // place among the active students of the same school, last 3 months
+if (!isStudent() && hasPermission('performance.view') && $student['status'] === 'Active') {
+    $ranked = rankStudents(studentScores(...[...array_slice(performancePeriod('quarter'), 0, 2), (int) $student['center_id']]));
+    $place = array_values(array_filter($ranked, fn($row) => (int) $row['id'] === $studentId))[0] ?? null;
+}
+
 $pageTitle = $student['name'];
 require_once __DIR__ . '/../../includes/header.php';
 ?>
@@ -146,6 +154,13 @@ require_once __DIR__ . '/../../includes/header.php';
     </div>
 </section>
 
+            <?php if ($place && $place['rank'] !== null): ?>
+                <a href="<?= appBaseUrl() ?>/modules/performance/students.php?center_id=<?= (int) $student['center_id'] ?>" class="flex items-center gap-3 rounded-2xl border border-emerald-100 bg-white p-4 shadow-sm transition hover:border-emerald-400">
+                    <span class="grid h-11 min-w-[2.75rem] shrink-0 place-items-center rounded-full bg-amber-400 px-1 text-lg font-bold text-[#022c22]"><?= num($place['rank']) ?></span>
+                    <span><b class="block text-slate-900"><?= t('Place %s of %s in the school', num($place['rank']), num(count($ranked))) ?></b><span class="text-sm text-slate-600"><?= t('%s out of 100 in the last 3 months', num(round($place['score']))) ?><?= inRankingGroup($place, 'regular') ? ' · ' . t('Regular') : '' ?></span></span>
+                </a>
+            <?php endif; ?>
+
             <section class="grid gap-4 md:grid-cols-3">
                 <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
                     <p class="text-sm text-slate-500"><?= t('Attendance (active year)') ?></p>
@@ -155,8 +170,8 @@ require_once __DIR__ . '/../../includes/header.php';
 <?php if (schoolUses('tasks', (int) $student['center_id'])): ?>
                 <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
                     <p class="text-sm text-slate-500"><?= t('Task performance') ?></p>
-                    <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $marks['pct'] ?>%</p>
-                    <p class="mt-1 text-xs text-slate-500"><?= $marks['obtained'] ?> / <?= $marks['possible'] ?> <?= t('marks') ?>, <?= $marks['completed'] ?>/<?= $marks['tasks'] ?> <?= t('tasks done') ?></p>
+                    <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $marks['possible'] > 0 ? num($marks['pct']) . '%' : '—' ?></p>
+                    <p class="mt-1 text-xs text-slate-500"><?= t('%s of %s marks', num((float) $marks['obtained']), num((float) $marks['possible'])) ?></p>
                 </div>
 <?php endif; ?>
 <?php if (schoolUses('fees', (int) $student['center_id'])): ?>
@@ -168,6 +183,13 @@ require_once __DIR__ . '/../../includes/header.php';
 <?php endif; ?>
             </section>
 
+<?php if (schoolUses('homework', (int) $student['center_id']) || schoolUses('tasks', (int) $student['center_id'])): ?>
+            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
+                <h2 class="text-xl font-semibold text-slate-900"><?= t('Homework and tests') ?></h2>
+                <?php if ($marks['tasks'] > 0): ?><p class="text-sm text-slate-600"><?= t('%s of %s tasks done', num($marks['completed']), num($marks['tasks'])) ?></p><?php endif; ?>
+                <?php studentTaskList(getStudentTasks($student, 10)); ?>
+            </section>
+<?php endif; ?>
 <?php if (schoolUses('verses', (int) $student['center_id'])): ?>
             <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
                 <?php $versesKnown = versesByChapter($studentId); ?>
@@ -274,7 +296,7 @@ require_once __DIR__ . '/../../includes/header.php';
                             <thead>
                                 <tr class="text-xs text-slate-500 border-b border-emerald-100">
                                     <th class="px-3 py-3"><?= t('Date') ?></th>
-                                    <th class="px-3 py-3"><?= t('Type') ?></th>
+                                    <th class="px-3 py-3"><?= t('Day') ?></th>
                                     <th class="px-3 py-3"><?= t('Center') ?></th>
                                     <th class="px-3 py-3"><?= t('Status') ?></th>
                                 </tr>
@@ -283,7 +305,7 @@ require_once __DIR__ . '/../../includes/header.php';
                                 <?php foreach ($attendanceHistory as $row): ?>
                                     <tr class="bg-white">
                                         <td class="px-3 py-3 text-slate-700"><?= dateText($row['session_date']) ?></td>
-                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars(t($row['type'])) ?></td>
+                                        <td class="px-3 py-3 text-slate-600"><?= t(date('l', strtotime($row['session_date']))) ?></td>
                                         <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($row['center_name']) ?></td>
                                         <td class="px-3 py-3">
                                             <span class="rounded-full <?= $row['status'] === 'Present' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700' ?> px-2.5 py-0.5 text-xs font-medium"><?= htmlspecialchars(t($row['status'])) ?></span>

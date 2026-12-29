@@ -52,7 +52,7 @@ require_once __DIR__ . '/../../includes/header.php';
                     </div>
                     <div class="rounded-2xl border border-emerald-100 bg-slate-50 p-4">
                         <p class="text-xs text-slate-500"><?= t('Date / Type') ?></p>
-                        <p class="mt-1 font-semibold text-slate-800"><?= dateText($session['session_date']) ?> (<?= htmlspecialchars(t($session['type'])) ?>)</p>
+                        <p class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars(dayText($session['session_date'])) ?></p>
                     </div>
                     <div class="rounded-2xl border border-emerald-100 bg-slate-50 p-4">
                         <p class="text-xs text-slate-500"><?= t('Summary') ?></p>

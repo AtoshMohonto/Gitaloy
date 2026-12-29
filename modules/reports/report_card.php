@@ -84,7 +84,7 @@ require_once __DIR__ . '/../../includes/header.php';
                     </div>
                     <div class="rounded-2xl border border-emerald-100 p-4 text-center">
                         <p class="text-xs text-slate-500"><?= t('Performance') ?></p>
-                        <p class="mt-1 text-3xl font-extrabold text-slate-900"><?= $marks['pct'] ?>%</p>
+                        <p class="mt-1 text-3xl font-extrabold text-slate-900"><?= $marks['possible'] > 0 ? num($marks['pct']) . '%' : '—' ?></p>
                         <p class="text-xs text-slate-500"><?= t('%s of %s marks', num($marks['obtained']), num($marks['possible'])) ?></p>
                     </div>
                     <div class="rounded-2xl border border-emerald-100 p-4 text-center">
@@ -115,7 +115,7 @@ require_once __DIR__ . '/../../includes/header.php';
                                 <td class="px-3 py-3 text-slate-700"><?= htmlspecialchars($row['title']) ?></td>
                                 <td class="px-3 py-3 text-slate-700"><?= htmlspecialchars($row['subject_name'] ?: '—') ?></td>
                                 <td class="px-3 py-3 text-center text-slate-700"><?= $row['completed'] ? t('Yes') : t('No') ?></td>
-                                <td class="px-3 py-3 text-right text-slate-700"><?= number_format((float) $row['obtained_marks'], 1) ?> / <?= (int) $row['total_marks'] ?></td>
+                                <td class="px-3 py-3 text-right text-slate-700"><?= $row['total_marks'] > 0 && $row['obtained_marks'] !== null ? num((float) $row['obtained_marks']) . ' / ' . num($row['total_marks']) : '—' ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

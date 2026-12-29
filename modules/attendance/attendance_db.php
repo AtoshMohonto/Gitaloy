@@ -61,16 +61,17 @@ function createSession(array $data): int
         $data['year_id'],
         $data['teacher_id'],
         $data['session_date'],
-        $data['type'],
+        date('N', strtotime($data['session_date'])) === '5' ? 'Friday' : 'Weekly',
         $data['notes'],
     ]);
     return (int) $pdo->lastInsertId();
 }
 
-function findSession(int $centerId, string $date, string $type): int
+/** The class a school held on a date; 0 when there is none. */
+function findSession(int $centerId, string $date): int
 {
-    $stmt = getDbConnection()->prepare('SELECT id FROM sessions WHERE center_id = ? AND session_date = ? AND type = ? LIMIT 1');
-    $stmt->execute([$centerId, $date, $type]);
+    $stmt = getDbConnection()->prepare('SELECT id FROM sessions WHERE center_id = ? AND session_date = ? ORDER BY id LIMIT 1');
+    $stmt->execute([$centerId, $date]);
     return (int) $stmt->fetchColumn();
 }
 

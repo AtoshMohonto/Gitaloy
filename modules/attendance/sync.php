@@ -28,7 +28,6 @@ try {
     }
     $centerId = (int) ($item['center_id'] ?? 0);
     $date = is_string($item['date'] ?? null) ? $item['date'] : '';
-    $type = ($item['type'] ?? '') === 'Weekly' ? 'Weekly' : 'Friday';
     if ((int) ($item['user'] ?? 0) !== (int) $_SESSION['user_id'] || !centerInScope($centerId)) {
         throw new RuntimeException('You do not have permission to do this.');
     }
@@ -38,8 +37,8 @@ try {
     $sent = is_array($item['students'] ?? null) ? $item['students'] : [];
     $notes = mb_substr(trim(is_string($item['notes'] ?? null) ? $item['notes'] : ''), 0, 2000);
 
-    $sessionId = findSession($centerId, $date, $type) ?: createSession([
-        'center_id' => $centerId, 'year_id' => activeYearId(), 'teacher_id' => (int) $_SESSION['user_id'], 'session_date' => $date, 'type' => $type, 'notes' => null,
+    $sessionId = findSession($centerId, $date) ?: createSession([
+        'center_id' => $centerId, 'year_id' => activeYearId(), 'teacher_id' => (int) $_SESSION['user_id'], 'session_date' => $date, 'notes' => null,
     ]);
     $session = getSessionById($sessionId);
     $statuses = [];

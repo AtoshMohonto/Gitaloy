@@ -109,6 +109,17 @@ function nextStudentId(): string
     return 'GIT-' . str_pad((string) ($last + 1), 5, '0', STR_PAD_LEFT);
 }
 
+/** The student whose ID was typed: "GIT-00012", "git 12", "১২" or "12"; 0 when it is not an ID in the user's schools. */
+function findStudentByCode(string $typed): int
+{
+    if (!preg_match('/^(GIT[\s-]*)?(\d{1,9})$/', strtoupper(latinDigits(trim($typed))), $m) || ($m[1] === '' && $m[2][0] === '0' && strlen($m[2]) !== 5)) {
+        return 0; // a name, or part of a phone number
+    }
+    $stmt = getDbConnection()->prepare('SELECT s.id FROM students s WHERE s.student_id = ? AND ' . getStudentScopeFilter('s'));
+    $stmt->execute(['GIT-' . str_pad((string) (int) $m[2], 5, '0', STR_PAD_LEFT)]);
+    return (int) $stmt->fetchColumn();
+}
+
 function studentUsernameExists(string $username, ?int $excludeUserId = null): bool
 {
     $pdo = getDbConnection();
@@ -364,7 +375,7 @@ function getStudentMarksSummary(int $studentId, ?int $yearId = null): array
         "SELECT COUNT(*) AS tasks,
                 COALESCE(SUM(tr.completed), 0) AS completed,
                 COALESCE(SUM(tr.obtained_marks), 0) AS obtained,
-                COALESCE(SUM(t.total_marks), 0) AS possible
+                COALESCE(SUM(IF(tr.obtained_marks IS NULL, 0, t.total_marks)), 0) AS possible
          FROM task_results tr
          JOIN tasks t ON t.id = tr.task_id
          WHERE tr.student_id = ?$yearFilter"

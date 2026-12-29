@@ -4,7 +4,7 @@
  * page view. To change the database: edit database_schema.sql, add the matching
  * step below for databases that already exist, and raise SCHEMA_VERSION.
  */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 function runMigrations(PDO $pdo): void
 {
@@ -32,9 +32,19 @@ function runMigrations(PDO $pdo): void
             if (tableExists($pdo, 'centers')) { // version 5: rules of a school, and what it does not use
                 addColumnIfMissing($pdo, 'centers', 'hidden_options', 'VARCHAR(255) DEFAULT NULL');
                 addColumnIfMissing($pdo, 'centers', 'rules', 'TEXT DEFAULT NULL');
+                $pdo->exec("ALTER TABLE centers MODIFY class_day VARCHAR(100) DEFAULT 'Friday'"); // version 6: several days a week
             }
             if (tableExists($pdo, 'sessions')) {
                 addColumnIfMissing($pdo, 'sessions', 'food', 'VARCHAR(255) DEFAULT NULL');
+            }
+            if (tableExists($pdo, 'classes')) { // version 6: classes a school wrote itself, homework apart from tests
+                addColumnIfMissing($pdo, 'classes', 'center_id', 'INT DEFAULT NULL');
+            }
+            if (tableExists($pdo, 'tasks')) {
+                addColumnIfMissing($pdo, 'tasks', 'kind', "VARCHAR(20) NOT NULL DEFAULT 'Homework'");
+            }
+            if (tableExists($pdo, 'task_results')) { // no marks written is not the same as 0 marks
+                $pdo->exec('ALTER TABLE task_results MODIFY obtained_marks DECIMAL(5,2) DEFAULT NULL');
             }
         }
         $sql = file_get_contents(dirname(__DIR__) . '/database_schema.sql');

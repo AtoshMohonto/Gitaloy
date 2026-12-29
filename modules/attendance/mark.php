@@ -69,13 +69,14 @@ foreach ($students as $student) {
 uasort($byPara, fn($a, $b) => $b['present'] <=> $a['present']);
 $presentCount = array_sum(array_column($byPara, 'present'));
 
-pageStart(dateText($session['session_date']), $session['center_name'] ?? '', t('Tap a name when the child is present. Everyone else is saved as absent.'), 'max-w-4xl');
+pageStart(dayText($session['session_date']), $session['center_name'] ?? '', t('Tap a name when the child is present. Everyone else is saved as absent.'), 'max-w-4xl');
 alerts($success, $error);
 ?>
 <div class="no-print flex flex-wrap gap-2">
-    <a href="<?= appBaseUrl() ?>/modules/attendance/index.php" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="arrow-left" class="h-4 w-4"></i><?= t('Class list') ?></a>
+    <a href="<?= appBaseUrl() ?>/modules/attendance/index.php?center_id=<?= (int) $session['center_id'] ?>&amp;month=<?= substr($session['session_date'], 0, 7) ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="arrow-left" class="h-4 w-4"></i><?= t('Class list') ?></a>
     <?php if (hasPermission('reports.view')): ?><a href="<?= appBaseUrl() ?>/modules/reports/attendance_sheet.php?session_id=<?= $sessionId ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="printer" class="h-4 w-4"></i><?= t('Print sheet') ?></a><?php endif; ?>
     <?php if ($attendance && hasPermission('messages.send') && $uses('messages')): ?><a href="<?= appBaseUrl() ?>/modules/messages/index.php?session_id=<?= $sessionId ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="message-circle" class="h-4 w-4"></i><?= t('Tell guardians of absent children') ?></a><?php endif; ?>
+    <?php if (hasPermission('tasks.manage') && ($uses('homework') || $uses('tasks'))): ?><a href="<?= appBaseUrl() ?>/modules/tasks/index.php" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="clipboard-list" class="h-4 w-4"></i><?= t('Homework and tests') ?></a><?php endif; ?>
     <?php if (hasPermission('verses.manage') && $uses('verses')): ?><a href="<?= appBaseUrl() ?>/modules/verses/index.php?center_id=<?= (int) $session['center_id'] ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="scroll-text" class="h-4 w-4"></i><?= t('Gita verses') ?></a><?php endif; ?>
 </div>
 

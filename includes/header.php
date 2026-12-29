@@ -46,7 +46,7 @@ $organizationName = $signedIn && !$public && !isAdmin() ? currentOrganizationNam
     <meta name="theme-color" content="<?= isDark() ? '#0b1713' : '#064e3b' ?>">
     <link rel="icon" href="<?= $siteFavicon !== '' ? $base . '/' . htmlspecialchars($siteFavicon) : asset('assets/img/logo.svg') ?>">
     <link rel="apple-touch-icon" href="<?= asset('assets/img/icon-192.png') ?>">
-    <link rel="manifest" href="<?= $base ?>/manifest.php">
+    <link rel="manifest" href="<?= $base ?>/manifest.json" crossorigin="use-credentials">
     <?php if (lang() === 'bn'): ?>
         <link rel="preload" href="<?= $base ?>/assets/fonts/hind-siliguri-bengali-400-normal.woff2" as="font" type="font/woff2" crossorigin>
     <?php endif; ?>
@@ -66,7 +66,12 @@ $organizationName = $signedIn && !$public && !isAdmin() ? currentOrganizationNam
                     <img src="<?= $siteLogo !== '' ? $base . '/' . htmlspecialchars($siteLogo) : asset('assets/img/logo.svg') ?>" alt="" width="40" height="40" class="h-10 w-10 shrink-0 rounded-xl object-cover">
                     <span class="min-w-0"><span class="block truncate text-lg font-extrabold leading-tight text-emerald-950"><?= htmlspecialchars(appName()) ?></span><?php if ($organizationName !== ''): ?><span class="block truncate text-xs font-semibold text-slate-600"><?= htmlspecialchars($organizationName) ?></span><?php endif; ?></span>
                 </a>
+                <?php $findStudents = $signedIn && !$public && !isStudent() && hasPermission('students.view'); ?>
+                <?php if ($findStudents): ?>
+                    <form method="get" action="<?= $base ?>/modules/students/index.php" role="search" class="mx-auto hidden w-full max-w-xs md:block"><input type="search" name="q" required placeholder="<?= t('Student ID, name or phone') ?>" aria-label="<?= t('Find a student') ?>" class="h-11 w-full rounded-xl border border-emerald-200 bg-white px-4 text-sm"></form>
+                <?php endif; ?>
                 <div class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+                    <?php if ($findStudents): ?><a href="<?= $base ?>/modules/students/index.php#find" class="grid h-11 w-11 place-items-center rounded-lg text-emerald-900 transition hover:bg-emerald-50 md:hidden" aria-label="<?= t('Find a student') ?>"><i data-lucide="search" class="h-5 w-5"></i></a><?php endif; ?>
                     <a href="<?= langSwitchUrl() ?>" rel="nofollow" class="inline-flex min-h-[44px] items-center rounded-lg px-3 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-50" lang="<?= tr('en', 'bn') ?>"><?= tr('English', 'বাংলা') ?></a>
                     <button type="button" id="theme-switch" class="grid h-11 w-11 place-items-center rounded-lg text-emerald-900 transition hover:bg-emerald-50" aria-label="<?= t('Dark or light mode') ?>" title="<?= t('Dark or light mode') ?>" aria-pressed="<?= isDark() ? 'true' : 'false' ?>"><span class="dark:hidden"><i data-lucide="moon" class="h-5 w-5"></i></span><span class="hidden dark:block"><i data-lucide="sun" class="h-5 w-5"></i></span></button>
                     <?php if ($signedIn && !$public): ?>

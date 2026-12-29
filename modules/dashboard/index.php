@@ -8,6 +8,7 @@ require_once __DIR__ . '/../fees/fee_db.php';
 require_once __DIR__ . '/../users/user_db.php';
 require_once __DIR__ . '/../../includes/verses.php';
 require_once __DIR__ . '/../chat/chat_db.php';
+require_once __DIR__ . '/../tasks/task_db.php';
 
 requireAuth();
 $pdo = getDbConnection();
@@ -54,22 +55,25 @@ pageStart(t('Hello, %s', $user['name']), t($_SESSION['role_name'] ?? ''), $intro
     <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <?php if (schoolUses('verses')) statCard(t('Gita verses'), num($verses), 'scroll-text', t('%s of 700 verses known by heart', num($verses))); ?>
         <?php statCard(t('Attendance'), num($attendance['rate']) . '%', 'calendar-check', t('%s of %s classes', num($attendance['present']), num($attendance['total']))); ?>
-        <?php if (schoolUses('tasks')) statCard(t('Marks'), num($marks['pct']) . '%', 'star', t('%s of %s marks', num((float) $marks['obtained']), num((float) $marks['possible']))); ?>
+        <?php if (schoolUses('tasks')) statCard(t('Marks'), $marks['possible'] > 0 ? num($marks['pct']) . '%' : '—', 'star', t('%s of %s marks', num((float) $marks['obtained']), num((float) $marks['possible']))); ?>
         <?php if (schoolUses('fees')) statCard(t('Fees due'), '৳ ' . money($fees['due']), 'wallet', t('Paid ৳ %s', money($fees['paid']))); ?>
     </section>
     <section class="<?= UI_CARD ?>">
         <p class="text-sm text-slate-600"><?= e(implode(' · ', array_filter([$student['center_name'], t($student['class_name'])]))) ?></p>
         <div class="mt-3 flex flex-wrap gap-2"><a href="<?= $base ?>/modules/students/progress.php" class="<?= UI_BTN ?>"><?= t('My progress') ?></a><a href="<?= $base ?>/modules/students/view.php" class="<?= UI_BTN_LIGHT ?>"><?= t('My profile') ?></a></div>
     </section>
+    <?php if (usedTaskKinds()): ?><section class="<?= UI_CARD ?>"><h2 class="text-lg font-bold text-slate-900"><?= t('Homework and tests') ?></h2><?php studentTaskList(getStudentTasks($student, 5)); ?></section><?php endif; ?>
 <?php else: ?>
     <?php if (isTeacher() && empty($user['center_id'])): ?>
         <section class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><?= t('Your account is not linked to a school yet. Please contact your organization.') ?></section>
     <?php elseif (isTeacher() && hasPermission('attendance.manage')): ?>
         <form method="post" action="<?= $base ?>/modules/attendance/index.php" class="<?= UI_CARD ?> flex flex-wrap items-center justify-between gap-3">
             <?= csrfField() ?><input type="hidden" name="action" value="create"><input type="hidden" name="center_id" value="<?= (int) $user['center_id'] ?>">
-            <input type="hidden" name="type" value="<?= date('N') === '5' ? 'Friday' : 'Weekly' ?>"><input type="hidden" name="session_date" value="<?= date('Y-m-d') ?>">
-            <div><h2 class="text-lg font-bold text-slate-900"><?= t('Class today?') ?></h2><p class="text-sm text-slate-600"><?= dateText(date('Y-m-d')) ?></p></div>
-            <button class="<?= UI_BTN ?> w-full sm:w-auto"><i data-lucide="calendar-check" class="h-5 w-5"></i><?= t('Take attendance') ?></button>
+            <input type="hidden" name="session_date" value="<?= date('Y-m-d') ?>">
+            <?php $classDay = (string) $pdo->query('SELECT class_day FROM centers WHERE id = ' . (int) $user['center_id'])->fetchColumn(); $isToday = nextClassDate($classDay) === date('Y-m-d'); ?>
+            <div><h2 class="text-lg font-bold text-slate-900"><?= $isToday ? t('Today is a class day') : t('Class today?') ?></h2><p class="text-sm text-slate-600"><?= e(dayText(date('Y-m-d'))) ?><br><?= t('Next class: %s', e(dayText(nextClassDate($classDay, true)))) ?></p></div>
+            <span class="flex w-full flex-wrap gap-2 sm:w-auto"><a href="<?= $base ?>/modules/attendance/index.php" class="<?= UI_BTN_LIGHT ?> flex-1"><i data-lucide="calendar-days" class="h-5 w-5"></i><?= t('Another date') ?></a>
+            <button class="<?= UI_BTN ?> flex-1"><i data-lucide="calendar-check" class="h-5 w-5"></i><?= t('Take attendance') ?></button></span>
         </form>
     <?php endif; ?>
 
@@ -78,7 +82,8 @@ pageStart(t('Hello, %s', $user['name']), t($_SESSION['role_name'] ?? ''), $intro
             [hasPermission('attendance.manage'), 'modules/attendance/offline.php', 'calendar-check', 'Attendance without internet'],
             [hasPermission('verses.manage') && schoolUses('verses'), 'modules/verses/index.php', 'scroll-text', 'Gita verses'],
             [hasPermission('donations.view') && (schoolUses('donations') || schoolUses('expenses')), 'modules/finance/index.php', 'landmark', 'Income & spending'],
-            [hasPermission('performance.view'), 'modules/performance/index.php', 'chart-column', 'Performance'],
+            [hasPermission('tasks.manage') && usedTaskKinds(), 'modules/tasks/index.php', 'clipboard-list', 'Homework and tests'],
+            [hasPermission('performance.view'), 'modules/performance/students.php', 'trophy', 'Student ranking'],
         ] as [$show, $path, $icon, $label]): if ($show): ?><a href="<?= $base ?>/<?= $path ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="<?= $icon ?>" class="h-4 w-4"></i><?= t($label) ?></a><?php endif; endforeach; ?>
     </div>
 

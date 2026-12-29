@@ -79,6 +79,13 @@ Database changes run by themselves on the next visit. Take a backup first.
   Saved classes are sent when the site is opened again with internet. This also needs HTTPS.
 - **Rules and options** (teacher's menu): the teacher writes the rules of the school and switches off what it does not do,
   such as pranami, rice, prasad, tests, weekly results or fees. Everything is on at first.
+- **Class days**: a school may have class on several days a week (**Rules and options**). The calendar under **Attendance** shows them;
+  tap a date to write attendance, pranami, lesson, prasad and spending of that class, also for an earlier date.
+- **Homework and tests**: the teacher gives the work and later ticks who did it. Students see it on their first page.
+- **Student ID** (such as `GIT-00012`, or just `12`): type it in the search box at the top to open the profile.
+- **Student ranking** shows who is regular and good, and who needs help. A score out of 100: attendance 40, homework 20,
+  marks 20, new verses 20.
+- **Classes**: choose “Write another class” when a class is not in the list; the school keeps it.
 - **Messages** are text only and are deleted after one month. They are not part of backups. People of one
   organization write to each other; the admin can connect others with a group.
 - **News to guardians** opens WhatsApp or SMS on the phone with the text ready; the teacher presses send.

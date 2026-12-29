@@ -28,6 +28,7 @@ $link = fn(array $change): string => '?' . e(http_build_query(array_filter(array
 pageStart(t('Performance'), t('Schools'), $view === 'organizations' ? t('How each organization is doing: classes, attendance and verses in its schools.') : t('Which school is doing well and which one needs help.'));
 ?>
 <div class="no-print flex flex-wrap gap-2">
+    <a href="<?= appBaseUrl() ?>/modules/performance/students.php" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="trophy" class="h-4 w-4"></i><?= t('Student ranking') ?></a>
     <?php if (isAdmin()): ?>
         <a href="<?= $link(['view' => 'organizations', 'organization_id' => null]) ?>" class="<?= $view === 'organizations' ? UI_BTN : UI_BTN_LIGHT ?>"><?= t('Organizations') ?></a>
         <a href="<?= $link(['view' => 'schools', 'organization_id' => null]) ?>" class="<?= $view === 'schools' ? UI_BTN : UI_BTN_LIGHT ?>"><?= t('Gita schools') ?></a>

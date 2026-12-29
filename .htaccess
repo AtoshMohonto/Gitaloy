@@ -16,6 +16,7 @@ AddDefaultCharset UTF-8
     RewriteRule ^robots\.txt$ robots.php [L]
     RewriteRule ^sitemap\.xml$ sitemap.php [L]
     RewriteRule ^llms\.txt$ llms.php [L]
+    RewriteRule ^manifest\.json$ manifest.php [L]
 
     # Friendly page for wrong addresses, wherever the app is installed.
     RewriteCond %{REQUEST_FILENAME} !-f

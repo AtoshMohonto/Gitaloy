@@ -10,15 +10,15 @@ if (!$ownOnly) {
     requirePermission('centers.manage');
 }
 $pdo = getDbConnection();
-$days = ['Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'];
 
-[$success, $error] = handlePost(function (string $action) use ($pdo, $days, $ownOnly): string {
+[$success, $error] = handlePost(function (string $action) use ($pdo, $ownOnly): string {
     $id = (int) ($_POST['id'] ?? 0);
     if (($id > 0 && !centerInScope($id)) || ($ownOnly && ($id === 0 || $action !== 'save'))) {
         throw new RuntimeException('You do not have permission to do this.');
     }
     if ($action === 'delete') {
         $pdo->prepare('DELETE FROM centers WHERE id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM classes WHERE center_id = ?')->execute([$id]);
         logActivity('Deleted school #' . $id, 'centers');
         return 'School deleted.';
     }
@@ -54,8 +54,7 @@ $days = ['Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thur
         $stmt->execute([$id]);
         $organizationId = $stmt->fetchColumn() ?: null;
     }
-    $day = in_array($_POST['class_day'] ?? '', $days, true) ? $_POST['class_day'] : 'Friday';
-    $values = [$name, $organizationId, $villageId, postText('para', 100) ?: null, $day, postText('class_time', 50) ?: null,
+    $values = [$name, $organizationId, $villageId, postText('para', 100) ?: null, postedClassDays(), postText('class_time', 50) ?: null,
         postAmount('admission_fee'), postText('description', 1000) ?: null, isset($_POST['is_active']) ? 1 : 0];
     if ($id > 0) {
         $pdo->prepare('UPDATE centers SET name = ?, organization_id = ?, village_id = ?, para = ?, class_day = ?, class_time = ?, admission_fee = ?, description = ?, is_active = ? WHERE id = ?')
@@ -116,9 +115,7 @@ alerts($success, $error);
         <label class="block text-sm font-medium"><?= t('Upazila *') ?><select name="upazila_id" data-place="upazila" required class="mt-1 <?= UI_INPUT ?>"><?= options($v['district_id'] ? getUpazilas((int) $v['district_id']) : [], $v['upazila_id'], t('Select')) ?></select></label>
         <label class="block text-sm font-medium"><?= t('Village *') ?><input name="village" required maxlength="100" value="<?= e($v['village_name']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
         <label class="block text-sm font-medium"><?= t('Para / place') ?><input name="para" maxlength="100" value="<?= e($v['para']) ?>" placeholder="<?= t('e.g. Kali Mandir ground') ?>" class="mt-1 <?= UI_INPUT ?>"></label>
-        <label class="block text-sm font-medium"><?= t('Class day') ?><select name="class_day" class="mt-1 <?= UI_INPUT ?>">
-            <?php foreach ($days as $day): ?><option value="<?= $day ?>" <?= $v['class_day'] === $day ? 'selected' : '' ?>><?= t($day) ?></option><?php endforeach; ?>
-        </select></label>
+        <div class="sm:col-span-2 lg:col-span-3"><?php classDayBoxes($v['class_day']); ?></div>
         <label class="block text-sm font-medium"><?= t('Class time') ?><input name="class_time" maxlength="50" value="<?= e($v['class_time']) ?>" placeholder="<?= t('e.g. 9:00 - 11:00 am') ?>" class="mt-1 <?= UI_INPUT ?>"></label>
         <label class="block text-sm font-medium"><?= t('Admission fee (Tk, optional)') ?><input name="admission_fee" type="number" min="0" step="1" inputmode="decimal" value="<?= $v['admission_fee'] !== null ? (float) $v['admission_fee'] : '' ?>" class="mt-1 <?= UI_INPUT ?>"></label>
         <label class="block text-sm font-medium sm:col-span-2"><?= t('Description') ?><input name="description" maxlength="1000" value="<?= e($v['description']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
@@ -144,6 +141,7 @@ alerts($success, $error);
                 <p class="text-sm text-slate-600"><?= e(implode(', ', array_filter([$row['para'], $row['village_name'], $row['upazila_name'], $row['district_name']]))) ?></p>
                 <p class="text-sm text-slate-600"><?= e($row['organization_name'] ?: t('Independent school')) ?></p>
                 <p class="mt-2 text-sm text-slate-700"><?= t('%s students', num($row['students'])) ?> · <?= e($row['teachers'] ?: t('No teacher yet')) ?></p>
+                <p class="text-sm text-slate-700"><?= t('Class days: %s', classDaysText($row['class_day'])) ?><?= $row['class_time'] ? ' · ' . e($row['class_time']) : '' ?></p>
                 <p class="text-xs text-slate-500"><?= t('Last class: %s', $row['last_class'] ? dateText($row['last_class']) : '—') ?></p>
                 <div class="mt-3 flex flex-wrap gap-2">
                     <a href="?edit=<?= (int) $row['id'] ?>#form" class="<?= UI_BTN_LIGHT ?>"><?= t('Edit') ?></a>

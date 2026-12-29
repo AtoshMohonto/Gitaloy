@@ -32,6 +32,7 @@ $stmt->execute([$id]);
 $chapters = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
 $links = [
+    [true, "modules/performance/students.php?center_id=$id&period=$period", 'trophy', 'Student ranking'],
     [hasPermission('donations.view'), "modules/finance/index.php?account=c$id", 'wallet', 'Income & spending'],
     [hasPermission('attendance.view'), "modules/attendance/index.php?center_id=$id", 'calendar-check', 'Attendance'],
     [hasPermission('progress.view'), "modules/verses/index.php?center_id=$id", 'scroll-text', 'Gita verses'],

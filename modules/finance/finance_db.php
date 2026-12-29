@@ -251,7 +251,3 @@ function postedExpenseRows(): array
 }
 
 /** "Friday, 1 January 2027" */
-function dayText(string $date): string
-{
-    return t(date('l', strtotime($date))) . ', ' . dateText($date);
-}

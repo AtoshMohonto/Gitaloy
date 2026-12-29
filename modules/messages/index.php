@@ -22,10 +22,11 @@ if (!$session && $centerId) {
 }
 $school = $centerId ? (array_column($centers, 'name', 'id')[$centerId] ?? '') : '';
 
+$nextDay = t(date('l', strtotime(nextClassDate(array_column($centers, 'class_day', 'id')[$centerId] ?? null, true))));
 $kinds = [
     'absent' => ['Absent children', tr('নমস্কার। {নাম} {তারিখ} তারিখে গীতা স্কুলে আসেনি। সে কি ভালো আছে? আগামী ক্লাসে পাঠানোর অনুরোধ রইল। — {স্কুল}', 'Namaskar. {name} did not come to the Gita school on {date}. Is everything well? Please send them to the next class. — {school}')],
     'progress' => ['Progress', tr('নমস্কার। {নাম} এ বছর {মোট}টি ক্লাসের মধ্যে {উপস্থিত}টিতে এসেছে এবং গীতার {শ্লোক}টি শ্লোক মুখস্থ করেছে। — {স্কুল}', 'Namaskar. This year {name} came to {present} of {total} classes and knows {verses} verses of the Gita by heart. — {school}')],
-    'notice' => ['Notice for everyone', tr('নমস্কার। আগামী শুক্রবার গীতা স্কুলের ক্লাস হবে। {নাম}-কে পাঠানোর অনুরোধ রইল। — {স্কুল}', 'Namaskar. The Gita school will be held next Friday. Please send {name}. — {school}')],
+    'notice' => ['Notice for everyone', tr('নমস্কার। আগামী ' . $nextDay . ' গীতা স্কুলের ক্লাস হবে। {নাম}-কে পাঠানোর অনুরোধ রইল। — {স্কুল}', 'Namaskar. The Gita school will be held next ' . $nextDay . '. Please send {name}. — {school}')],
 ];
 $kind = isset($kinds[$_GET['kind'] ?? '']) ? $_GET['kind'] : 'absent';
 $fields = tr('নাম তারিখ স্কুল মোট উপস্থিত শ্লোক', 'name date school total present verses');

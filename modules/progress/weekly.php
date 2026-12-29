@@ -32,7 +32,7 @@ $attendance = $grouped("SELECT a.student_id, SUM(a.status = 'Present') AS presen
     FROM attendance a JOIN sessions ss ON ss.id = a.session_id WHERE ss.center_id = ? AND ss.session_date BETWEEN ? AND ? GROUP BY a.student_id");
 $verses = $showVerses ? $grouped('SELECT sv.student_id, COUNT(*) AS known
     FROM student_verses sv JOIN students s ON s.id = sv.student_id WHERE s.center_id = ? AND sv.known_on BETWEEN ? AND ? GROUP BY sv.student_id') : [];
-$marks = $showMarks ? $grouped('SELECT tr.student_id, SUM(tr.obtained_marks) AS got, SUM(t.total_marks) AS possible
+$marks = $showMarks ? $grouped('SELECT tr.student_id, SUM(tr.obtained_marks) AS got, SUM(IF(tr.obtained_marks IS NULL, 0, t.total_marks)) AS possible
     FROM task_results tr JOIN tasks t ON t.id = tr.task_id JOIN students s ON s.id = tr.student_id
     WHERE s.center_id = ? AND DATE(tr.marked_at) BETWEEN ? AND ? GROUP BY tr.student_id') : [];
 
@@ -55,7 +55,7 @@ pageStart(t('Weekly result'), '', implode(' · ', array_filter([$centerName, dat
                     <td class="py-3 pr-3"><b class="block text-slate-900"><?= e($student['name']) ?></b><span class="text-xs text-slate-600"><?= e($student['para']) ?></span></td>
                     <td class="px-2 py-3 text-right"><?= isset($attendance[$id]) ? num($attendance[$id]['present']) . '/' . num($attendance[$id]['total']) : '—' ?></td>
                     <?php if ($showVerses): ?><td class="px-2 py-3 text-right"><?= isset($verses[$id]) ? num($verses[$id]['known']) : '—' ?></td><?php endif; ?>
-                    <?php if ($showMarks): ?><td class="py-3 pl-2 text-right"><?= isset($marks[$id]) ? num((float) $marks[$id]['got']) . '/' . num($marks[$id]['possible']) : '—' ?></td><?php endif; ?>
+                    <?php if ($showMarks): ?><td class="py-3 pl-2 text-right"><?= ($marks[$id]['possible'] ?? 0) > 0 ? num((float) $marks[$id]['got']) . '/' . num($marks[$id]['possible']) : '—' ?></td><?php endif; ?>
                 </tr>
             <?php endforeach; ?></tbody>
         </table></div>

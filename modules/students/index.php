@@ -6,6 +6,11 @@ require_once __DIR__ . '/../fees/fee_db.php';
 
 requirePermission('students.view');
 
+if (is_string($_GET['q'] ?? null) && $found = findStudentByCode($_GET['q'])) { // a student ID opens the profile at once
+    header('Location: ' . appBaseUrl() . '/modules/students/view.php?id=' . $found);
+    exit;
+}
+
 $pdo = getDbConnection();
 $success = null;
 $error = null;
@@ -122,7 +127,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'gender' => $formData['gender'] !== '' ? $formData['gender'] : null,
                 'village_id' => villageIdFor((int) $formData['center_id'], $formData['village']),
                 'center_id' => (int) $formData['center_id'],
-                'class_id' => $formData['class_id'] !== '' ? (int) $formData['class_id'] : null,
+                'class_id' => postedClassId((int) $formData['center_id']),
                 'admission_date' => $formData['admission_date'] !== '' ? $formData['admission_date'] : null,
                 'status' => $formData['status'],
                 'para' => $formData['para'] !== '' ? $formData['para'] : null,
@@ -157,7 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $success .= ' ' . t('Admission fee recorded.');
                     }
                     logActivity('Added student: ' . $data['name'] . ' (' . $data['student_id'] . ')', 'students');
-                    $next = array_intersect_key($formData, array_flip(['center_id', 'class_id', 'para', 'village']));
+                    $next = array_intersect_key(['class_id' => $data['class_id']] + $formData, array_flip(['center_id', 'class_id', 'para', 'village']));
                 }
                 $editStudent = null;
                 $formData = array_merge($formData, [
@@ -175,7 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'create_many') {
-        $formData = array_merge($formData, ['center_id' => (int) ($_POST['center_id'] ?? 0), 'class_id' => (int) ($_POST['class_id'] ?? 0) ?: '', 'para' => postText('para', 100), 'village' => postText('village', 100)]);
+        $formData = array_merge($formData, ['center_id' => (int) ($_POST['center_id'] ?? 0), 'class_id' => is_string($_POST['class_id'] ?? null) ? $_POST['class_id'] : '', 'para' => postText('para', 100), 'village' => postText('village', 100)]);
         try {
             if (!centerInScope($formData['center_id'])) {
                 throw new RuntimeException('You can only assign students to your own center.');
@@ -185,8 +190,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $phone = $_POST['phones'][$i] ?? '';
                 $rows[] = ['name' => is_string($name) ? mb_substr(trim($name), 0, 100) : '', 'guardian_phone' => is_string($phone) ? mb_substr(trim($phone), 0, 30) : ''];
             }
+            $classId = array_filter(array_column($rows, 'name')) ? postedClassId($formData['center_id']) : null;
             [$added, $known] = createManyStudents($rows, [
-                'center_id' => $formData['center_id'], 'class_id' => $formData['class_id'] ?: null, 'para' => $formData['para'] ?: null,
+                'center_id' => $formData['center_id'], 'class_id' => $classId, 'para' => $formData['para'] ?: null,
                 'village_id' => villageIdFor($formData['center_id'], $formData['village']),
             ]);
             $already = $known ? t('Already there, so not added again: %s', implode(', ', $known)) : '';
@@ -195,7 +201,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $success = trim(t('%s students added.', num($added)) . ' ' . $already);
             logActivity("Added $added students together", 'students');
-            $next = array_intersect_key($formData, array_flip(['center_id', 'class_id', 'para', 'village']));
+            $next = array_intersect_key(['class_id' => $classId] + $formData, array_flip(['center_id', 'class_id', 'para', 'village']));
         } catch (Throwable $e) {
             $error = $e instanceof PDOException ? 'Please check the information and try again.' : $e->getMessage();
         }
@@ -299,10 +305,13 @@ $schoolField = function () use ($scopedCenters, &$formData): void {
     }
     echo '<label class="block text-sm font-medium">' . t('School *') . '<select name="center_id" required class="mt-1 ' . UI_INPUT . '">' . options($scopedCenters, $formData['center_id'], t('Select')) . '</select></label>';
 };
-$classOptions = '<option value="">—</option>';
-foreach ($classes as $class) {
-    $classOptions .= '<option value="' . (int) $class['id'] . '"' . ((string) $class['id'] === (string) $formData['class_id'] ? ' selected' : '') . '>' . e(t($class['name'])) . '</option>';
-}
+$classField = function () use ($classes, &$formData): void {
+    $writing = $formData['class_id'] === 'new';
+    echo '<div class="text-sm font-medium"><label class="block">' . t('Class (optional)') . '<select name="class_id" data-write class="mt-1 ' . UI_INPUT . '">'
+        . options(array_map(fn($class) => ['id' => $class['id'], 'name' => t($class['name'])], $classes), $formData['class_id'], '—')
+        . '<option value="new"' . ($writing ? ' selected' : '') . '>' . t('Write another class…') . '</option></select></label>'
+        . '<input name="class_name" maxlength="100" value="' . ($writing ? e(postText('class_name', 100)) : '') . '" placeholder="' . t('e.g. Class 6, Nursery') . '" aria-label="' . t('Name of the class') . '" class="mt-2 ' . UI_INPUT . '"' . ($writing ? '' : ' hidden') . '></div>';
+};
 
 pageStart(t('Students'));
 alerts($success, $error);
@@ -325,7 +334,7 @@ alerts($success, $error);
                 <?php $schoolField(); ?>
                 <label class="block text-sm font-medium"><?= t('Para') ?><input name="para" maxlength="100" list="para-list" value="<?= e($formData['para']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
                 <label class="block text-sm font-medium"><?= t('Village') ?><input name="village" maxlength="100" list="village-list" value="<?= e($formData['village']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
-                <label class="block text-sm font-medium"><?= t('Class (optional)') ?><select name="class_id" class="mt-1 <?= UI_INPUT ?>"><?= $classOptions ?></select></label>
+                <?php $classField(); ?>
             </div>
             <div>
                 <div class="grid grid-cols-2 gap-2 text-sm font-medium" aria-hidden="true"><span><?= t('Student name') ?></span><span><?= t('Guardian phone') ?></span></div>
@@ -362,7 +371,7 @@ alerts($success, $error);
                 <summary class="inline-flex min-h-[44px] cursor-pointer items-center text-sm font-semibold text-emerald-800"><?= t('More details') ?></summary>
                 <div class="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <label class="block text-sm font-medium"><?= t('Village') ?><input name="village" maxlength="100" list="village-list" value="<?= e($formData['village']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
-                    <label class="block text-sm font-medium"><?= t('Class (optional)') ?><select name="class_id" class="mt-1 <?= UI_INPUT ?>"><?= $classOptions ?></select></label>
+                    <?php $classField(); ?>
                     <label class="block text-sm font-medium"><?= t('Boy or girl') ?><select name="gender" class="mt-1 <?= UI_INPUT ?>"><option value="">—</option><option value="Male" <?= $formData['gender'] === 'Male' ? 'selected' : '' ?>><?= t('Boy') ?></option><option value="Female" <?= $formData['gender'] === 'Female' ? 'selected' : '' ?>><?= t('Girl') ?></option></select></label>
                     <label class="block text-sm font-medium"><?= t('Date of birth') ?><input type="date" name="dob" max="<?= date('Y-m-d') ?>" value="<?= e($formData['dob']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
                     <label class="block text-sm font-medium"><?= t('Admission date') ?><input type="date" name="admission_date" value="<?= e($formData['admission_date']) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
@@ -391,7 +400,7 @@ alerts($success, $error);
 <section class="<?= UI_CARD ?>">
     <form method="get" action="<?= $url ?>">
         <div class="flex gap-2">
-            <input type="search" name="q" value="<?= e($filters['keyword']) ?>" placeholder="<?= t('Name, ID or phone') ?>" aria-label="<?= t('Search') ?>" class="<?= UI_INPUT ?>">
+            <input type="search" id="find" name="q" value="<?= e($filters['keyword']) ?>" placeholder="<?= t('Student ID, name or phone') ?>" aria-label="<?= t('Search') ?>" class="scroll-mt-24 <?= UI_INPUT ?>">
             <button class="shrink-0 <?= UI_BTN_LIGHT ?>"><?= t('Search') ?></button>
         </div>
         <details class="mt-1" <?= $filters['center_id'] || $filters['class_id'] || $filters['para'] !== '' || $filters['status'] !== '' ? 'open' : '' ?>>

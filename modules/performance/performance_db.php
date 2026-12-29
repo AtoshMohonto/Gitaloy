@@ -115,6 +115,74 @@ function performancePeriod(string $key): array
 }
 const PERFORMANCE_PERIODS = ['month' => 'This month', 'quarter' => 'Last 3 months', 'year' => 'This year'];
 
+/** Orders and groups of the student ranking. */
+const RANKING_SORTS = ['score' => 'Everything together', 'attendance' => 'Attendance', 'homework' => 'Homework', 'marks' => 'Marks', 'verses' => 'New verses'];
+const RANKING_GROUPS = ['all' => 'All', 'good' => 'Regular and good', 'regular' => 'Regular', 'help' => 'Needs help'];
+
+/**
+ * Active students in the user's area (or of one school) with a score out of 100:
+ * attendance 40, homework 20, marks 20, new verses 20 (compared with the best of the same school).
+ * Parts without anything recorded, or switched off by the school, do not count for or against.
+ */
+function studentScores(string $from, string $to, int $centerId = 0): array
+{
+    $pdo = getDbConnection();
+    $between = 'BETWEEN ' . $pdo->quote($from) . ' AND ' . $pdo->quote($to);
+    $only = fn(string $column): string => centerScopeSql($column) . ($centerId ? " AND $column = $centerId" : '');
+    $byStudent = fn(string $sql): array => $pdo->query($sql)->fetchAll(PDO::FETCH_UNIQUE);
+
+    $attendance = $byStudent("SELECT a.student_id, SUM(a.status = 'Present') AS present, COUNT(*) AS total FROM attendance a JOIN sessions ss ON ss.id = a.session_id
+        WHERE ss.session_date $between AND " . $only('ss.center_id') . ' GROUP BY a.student_id');
+    $work = $byStudent("SELECT tr.student_id, SUM(t.kind = 'Homework') AS given, SUM(t.kind = 'Homework' AND tr.completed = 1) AS done, SUM(tr.obtained_marks) AS got, SUM(IF(tr.obtained_marks IS NULL, 0, t.total_marks)) AS possible
+        FROM task_results tr JOIN tasks t ON t.id = tr.task_id JOIN students s ON s.id = tr.student_id WHERE DATE(t.created_at) $between AND " . $only('s.center_id') . ' GROUP BY tr.student_id');
+    $verses = $pdo->query("SELECT sv.student_id, COUNT(*) FROM student_verses sv JOIN students s ON s.id = sv.student_id
+        WHERE sv.known_on $between AND " . $only('s.center_id') . ' GROUP BY sv.student_id')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $rows = $pdo->query("SELECT s.id, s.name, s.student_id, s.para, s.center_id, c.name AS center_name, c.hidden_options FROM students s JOIN centers c ON c.id = s.center_id
+        WHERE s.status = 'Active' AND " . $only('s.center_id'))->fetchAll();
+
+    $best = [];
+    foreach ($rows as $row) {
+        $best[$row['center_id']] = max($best[$row['center_id']] ?? 0, (int) ($verses[$row['id']] ?? 0));
+    }
+    foreach ($rows as &$row) {
+        $uses = fn(string $option): bool => !in_array($option, explode(',', (string) $row['hidden_options']), true);
+        $came = $attendance[$row['id']] ?? ['present' => 0, 'total' => 0];
+        $did = $work[$row['id']] ?? ['given' => 0, 'done' => 0, 'got' => 0, 'possible' => 0];
+        $row['classes'] = (int) $came['total'];
+        $row['attendance'] = $came['total'] > 0 ? $came['present'] / $came['total'] * 100 : null;
+        $row['homework'] = $uses('homework') && $did['given'] > 0 ? $did['done'] / $did['given'] * 100 : null;
+        $row['marks'] = $uses('tasks') && $did['possible'] > 0 ? $did['got'] / $did['possible'] * 100 : null;
+        $row['verses'] = $uses('verses') ? (int) ($verses[$row['id']] ?? 0) : null;
+        $parts = [[40, $row['attendance']], [20, $row['homework']], [20, $row['marks']], [20, $row['verses'] !== null && $best[$row['center_id']] > 0 ? $row['verses'] / $best[$row['center_id']] * 100 : null]];
+        $parts = array_filter($parts, fn($part) => $part[1] !== null);
+        $row['score'] = $parts ? array_sum(array_map(fn($part) => $part[0] * $part[1], $parts)) / array_sum(array_column($parts, 0)) : null;
+    }
+    return $rows;
+}
+
+/** Puts the best first and gives each student a place; equal results share a place. */
+function rankStudents(array $rows, string $sort = 'score'): array
+{
+    $value = fn(array $row): ?float => $row[$sort] === null ? null : round((float) $row[$sort], 1);
+    usort($rows, fn($a, $b) => (($value($b) ?? -1) <=> ($value($a) ?? -1)) ?: (($b['score'] ?? -1) <=> ($a['score'] ?? -1)) ?: ($b['classes'] <=> $a['classes']) ?: strcmp($a['name'], $b['name']) ?: ($a['id'] <=> $b['id']));
+    foreach ($rows as $i => &$row) {
+        $same = $i > 0 && $value($rows[$i - 1]) === $value($row);
+        $row['rank'] = $value($row) === null ? null : ($same ? $rows[$i - 1]['rank'] : $i + 1);
+    }
+    return $rows;
+}
+
+function inRankingGroup(array $row, string $group): bool
+{
+    $regular = $row['classes'] >= 3 && $row['attendance'] >= 80;
+    return match ($group) {
+        'regular' => $regular,
+        'good' => $regular && $row['score'] >= 75,
+        'help' => ($row['attendance'] !== null && $row['attendance'] < 50) || ($row['score'] !== null && $row['score'] < 40),
+        default => true,
+    };
+}
+
 /** One line with a bar, used for attendance and verses. */
 function performanceBar(string $label, ?float $percent, string $value): void
 {

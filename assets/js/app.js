@@ -172,6 +172,21 @@
         }, 15000);
     }
 
+    /* ---- The search sign in the header leads to the search box ---- */
+    var focusFind = function () { if (location.hash === '#find' && $('find')) $('find').focus(); };
+    focusFind();
+    window.addEventListener('hashchange', focusFind);
+
+    /* ---- "Write another class": a box opens under the list ---- */
+    document.querySelectorAll('select[data-write]').forEach(function (select) {
+        var box = select.closest('div').querySelector('input[name="class_name"]');
+        select.addEventListener('change', function () {
+            box.hidden = select.value !== 'new';
+            box.required = !box.hidden;
+            if (!box.hidden) box.focus();
+        });
+    });
+
     /* ---- One more line in a list of expenses ---- */
     document.querySelectorAll('[data-add-line]').forEach(function (button) {
         button.addEventListener('click', function () {

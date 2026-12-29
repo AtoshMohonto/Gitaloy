@@ -23,7 +23,7 @@ $menu = [
         [hasPermission('attendance.view'), 'modules/attendance/index.php', 'calendar-check', 'Attendance'],
         [hasPermission('students.view') && !isStudent(), 'modules/students/index.php', 'graduation-cap', 'Students'],
         [hasPermission('syllabus.view') && schoolUses('syllabus'), 'modules/syllabus/index.php', 'book-open', 'Syllabus'],
-        [hasPermission('tasks.view') && schoolUses('tasks'), 'modules/tasks/index.php', 'clipboard-list', 'Tasks & marks'],
+        [hasPermission('tasks.view') && (schoolUses('homework') || schoolUses('tasks')), 'modules/tasks/index.php', 'clipboard-list', 'Homework and tests'],
         [hasPermission('progress.view'), 'modules/progress/index.php', 'trending-up', 'Progress'],
         [hasPermission('progress.view') && schoolUses('weekly'), 'modules/progress/weekly.php', 'star', 'Weekly result'],
         [hasPermission('progress.view') && schoolUses('verses'), 'modules/verses/index.php', 'scroll-text', 'Gita verses'],
@@ -43,6 +43,7 @@ $menu = [
     ],
     'Schools' => [
         [!isAdmin() && currentOrganizationId() > 0, 'modules/organizations/mine.php', 'building-2', 'My organization'],
+        [hasPermission('performance.view'), 'modules/performance/students.php', 'trophy', 'Student ranking'],
         [hasPermission('performance.view'), 'modules/performance/index.php', 'chart-column', 'Performance'],
         [hasPermission('centers.manage') || isIndependentTeacher(), 'modules/centers/index.php', 'school', hasPermission('centers.manage') ? 'Gita schools' : 'My school'],
         [hasPermission('instruments.view') && schoolUses('instruments'), 'modules/instruments/index.php', 'music', 'Instruments'],
@@ -70,7 +71,7 @@ $isCurrent = function (string $path) use ($here): bool {
     if (str_contains($path, '?')) {
         return false;
     }
-    if (in_array($path, [...(isTeacher() ? ['modules/centers/index.php', 'modules/centers/options.php'] : []), 'admin/map.php', 'modules/progress/index.php', 'modules/progress/weekly.php', 'modules/students/progress.php', 'modules/students/view.php'], true)) {
+    if (in_array($path, [...(isTeacher() ? ['modules/centers/index.php', 'modules/centers/options.php'] : []), 'admin/map.php', 'modules/performance/index.php', 'modules/performance/students.php', 'modules/progress/index.php', 'modules/progress/weekly.php', 'modules/students/progress.php', 'modules/students/view.php'], true)) {
         return str_ends_with($here, '/' . $path);
     }
     return str_contains($here, '/' . dirname($path) . '/') && !str_ends_with($here, '/admin/map.php')

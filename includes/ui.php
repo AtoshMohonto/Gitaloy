@@ -82,6 +82,26 @@ function handlePost(callable $work): array
     }
 }
 
+/** The seven days as buttons; a school may have class on several of them. */
+function classDayBoxes(?string $stored): void
+{
+    echo '<fieldset><legend class="text-sm font-medium">' . t('Class days') . '</legend><div class="mt-1 flex flex-wrap gap-2">';
+    foreach (WEEK_DAYS as $day) {
+        echo '<label class="cursor-pointer"><input type="checkbox" name="class_days[]" value="' . $day . '" class="peer sr-only"' . (in_array($day, classDays($stored), true) ? ' checked' : '') . '>'
+            . '<span class="inline-flex min-h-[44px] items-center rounded-xl border border-emerald-200 px-4 text-sm font-semibold text-slate-700 peer-checked:border-emerald-700 peer-checked:bg-emerald-700 peer-checked:text-white peer-focus-visible:ring-4 peer-focus-visible:ring-emerald-300">' . t($day) . '</span></label>';
+    }
+    echo '</div></fieldset>';
+}
+
+function postedClassDays(): string
+{
+    $days = array_intersect(WEEK_DAYS, array_filter((array) ($_POST['class_days'] ?? []), 'is_string'));
+    if (!$days) {
+        throw new RuntimeException('Please choose at least one class day.');
+    }
+    return implode(',', $days);
+}
+
 function postText(string $key, int $max = 150): string
 {
     $value = $_POST[$key] ?? '';

@@ -33,10 +33,9 @@ pageStart(t('Attendance without internet'), t('Daily work'), t('This page also o
 <?php else: ?>
 <form id="offline-form" class="space-y-5">
     <section class="<?= UI_CARD ?>">
-        <div class="grid gap-4 sm:grid-cols-3">
+        <div class="grid gap-4 sm:grid-cols-2">
             <label class="block text-sm font-medium"><?= t('School') ?><select id="offline-school" class="mt-1 <?= UI_INPUT ?>"><?= options($schools, $schools[0]['id']) ?></select></label>
             <label class="block text-sm font-medium"><?= t('Date *') ?><input type="date" id="offline-date" required class="mt-1 <?= UI_INPUT ?>"></label>
-            <label class="block text-sm font-medium"><?= t('Type') ?><select id="offline-type" class="mt-1 <?= UI_INPUT ?>"><option value="Friday"><?= t('Friday') ?></option><option value="Weekly"><?= t('Weekly') ?></option></select></label>
         </div>
     </section>
     <section class="<?= UI_CARD ?>">

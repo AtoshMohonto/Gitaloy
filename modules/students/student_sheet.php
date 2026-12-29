@@ -50,6 +50,42 @@ function sheetChoice(string $typed, array $options): ?string
     return null;
 }
 
+/** Finds a class by name among the shared ones and the school's own, or adds it to the school. */
+function classIdFor(int $centerId, string $name): ?int
+{
+    $name = mb_substr(trim(preg_replace('/\s+/u', ' ', $name)), 0, 100);
+    $key = fn(string $text): string => sheetKey(latinDigits(str_replace(['(', ')'], ' ', $text)));
+    if ($centerId <= 0 || $key($name) === '') {
+        return null;
+    }
+    $pdo = getDbConnection();
+    $stmt = $pdo->prepare('SELECT id, name FROM classes WHERE center_id IS NULL OR center_id = ? ORDER BY center_id, id');
+    $stmt->execute([$centerId]);
+    foreach ($stmt->fetchAll() as $class) {
+        if (in_array($key($name), [$key($class['name']), $key(banglaOf($class['name']))], true)) {
+            return (int) $class['id'];
+        }
+    }
+    $pdo->prepare('INSERT INTO classes (name, center_id) VALUES (?, ?)')->execute([$name, $centerId]);
+    return (int) $pdo->lastInsertId();
+}
+
+/** The class chosen in a student form, or written there after "Write another class". */
+function postedClassId(int $centerId): ?int
+{
+    $chosen = $_POST['class_id'] ?? '';
+    if ($chosen === 'new') {
+        return classIdFor($centerId, postText('class_name', 100));
+    }
+    $stmt = getDbConnection()->prepare('SELECT id, name, center_id FROM classes WHERE id = ?');
+    $stmt->execute([is_string($chosen) ? (int) $chosen : 0]);
+    $class = $stmt->fetch();
+    if (!$class || ($class['center_id'] && !centerInScope((int) $class['center_id']))) {
+        return null;
+    }
+    return !$class['center_id'] || (int) $class['center_id'] === $centerId ? (int) $class['id'] : classIdFor($centerId, $class['name']);
+}
+
 /** Heading row plus one row for each student that matches the filters. */
 function studentSheet(array $filters): Generator
 {
@@ -112,10 +148,6 @@ function importStudents(array $rows): array
         $centers[sheetKey($center['name'])][] = (int) $center['id'];
     }
     $onlyCenter = count($centers) === 1 && count(reset($centers)) === 1 ? reset($centers)[0] : 0;
-    $classes = [];
-    foreach (getClasses() as $class) {
-        $classes[sheetKey($class['name'])] = $classes[sheetKey(banglaOf($class['name']))] = (int) $class['id'];
-    }
 
     $pdo = getDbConnection();
     $byCode = $pdo->prepare('SELECT * FROM students WHERE student_id = ?');
@@ -165,7 +197,7 @@ function importStudents(array $rows): array
                 if ($status === null && $cell('status') !== '') {
                     throw new RuntimeException(t('“%s” is not a status we know', $cell('status')));
                 }
-                $class = $cell('class') === '' ? null : ($classes[sheetKey($cell('class'))] ?? throw new RuntimeException(t('the class “%s” is not in the list', $cell('class'))));
+                $class = classIdFor($centerId, $cell('class')); // a class not in the list is added to the school
 
                 $typed = array_filter([
                     'name' => mb_substr($cell('name'), 0, 100), 'guardian_name' => mb_substr($cell('guardian_name'), 0, 100), 'guardian_phone' => mb_substr($phone, 0, 30),

@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS centers (
   village_id INT DEFAULT NULL,
   para VARCHAR(100) DEFAULT NULL,
   description TEXT DEFAULT NULL,
-  class_day VARCHAR(20) DEFAULT 'Friday',
+  class_day VARCHAR(100) DEFAULT 'Friday', -- one or more days: Monday,Friday
   class_time VARCHAR(50) DEFAULT NULL,
   admission_fee DECIMAL(10,2) DEFAULT NULL,
   hidden_options VARCHAR(255) DEFAULT NULL,
@@ -84,7 +84,8 @@ CREATE TABLE IF NOT EXISTS classes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
   age_min INT DEFAULT NULL,
-  age_max INT DEFAULT NULL
+  age_max INT DEFAULT NULL,
+  center_id INT DEFAULT NULL -- a class one school wrote for itself; empty = for everyone
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS subjects (
@@ -450,6 +451,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   subject_id INT DEFAULT NULL,
   year_id INT DEFAULT NULL,
   teacher_id INT DEFAULT NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'Homework',
   title VARCHAR(200) NOT NULL,
   description TEXT DEFAULT NULL,
   due_date DATE DEFAULT NULL,
@@ -466,7 +468,7 @@ CREATE TABLE IF NOT EXISTS task_results (
   id INT AUTO_INCREMENT PRIMARY KEY,
   task_id INT NOT NULL,
   student_id INT NOT NULL,
-  obtained_marks DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+  obtained_marks DECIMAL(5,2) DEFAULT NULL, -- NULL: no marks written, so it does not count
   completed TINYINT(1) NOT NULL DEFAULT 0,
   remarks VARCHAR(255) DEFAULT NULL,
   marked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

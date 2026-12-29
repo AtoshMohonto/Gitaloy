@@ -20,7 +20,7 @@ $sessionScope = centerScopeSql('ss.center_id') . ($centerId ? " AND ss.center_id
 $byStudent = fn(string $sql): array => $pdo->query($sql)->fetchAll(PDO::FETCH_UNIQUE);
 $attendance = $byStudent("SELECT a.student_id, SUM(a.status = 'Present') AS present, COUNT(*) AS total
     FROM attendance a JOIN sessions ss ON ss.id = a.session_id WHERE ss.year_id = $yearId AND $sessionScope GROUP BY a.student_id");
-$marks = $byStudent("SELECT tr.student_id, SUM(tr.obtained_marks) AS got, SUM(t.total_marks) AS possible
+$marks = $byStudent("SELECT tr.student_id, SUM(tr.obtained_marks) AS got, SUM(IF(tr.obtained_marks IS NULL, 0, t.total_marks)) AS possible
     FROM task_results tr JOIN tasks t ON t.id = tr.task_id WHERE t.year_id = $yearId GROUP BY tr.student_id");
 $dues = $showFees ? $byStudent("SELECT f.student_id, SUM(f.amount - f.paid_amount) AS due FROM fees f WHERE f.year_id = $yearId GROUP BY f.student_id") : [];
 

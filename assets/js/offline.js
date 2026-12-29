@@ -30,7 +30,7 @@
 
     function same() {
         return queue.read().find(function (item) {
-            return item.user === data.user && item.center_id === +$('offline-school').value && item.date === $('offline-date').value && item.type === $('offline-type').value;
+            return item.user === data.user && item.center_id === +$('offline-school').value && item.date === $('offline-date').value;
         });
     }
     function count() { $('offline-count').textContent = list.querySelectorAll('input[type=checkbox]:checked').length; }
@@ -63,8 +63,7 @@
     }
     var now = new Date();
     $('offline-date').value = [now.getFullYear(), ('0' + (now.getMonth() + 1)).slice(-2), ('0' + now.getDate()).slice(-2)].join('-');
-    if (now.getDay() !== 5) $('offline-type').value = 'Weekly';
-    ['offline-school', 'offline-date', 'offline-type'].forEach(function (id) { $(id).addEventListener('change', draw); });
+    ['offline-school', 'offline-date'].forEach(function (id) { $(id).addEventListener('change', draw); });
     list.addEventListener('change', count);
     draw();
 
@@ -82,7 +81,7 @@
         var saved = queue.add({
             key: old ? old.key : 'off-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
             user: data.user, center_id: +$('offline-school').value, school: $('offline-school').selectedOptions[0].text,
-            date: $('offline-date').value, type: $('offline-type').value, notes: $('offline-notes').value, students: students, expenses: expenses
+            date: $('offline-date').value, notes: $('offline-notes').value, students: students, expenses: expenses
         });
         window.showToast(saved ? text.saved : text.full, saved ? '' : 'error');
         showQueue();

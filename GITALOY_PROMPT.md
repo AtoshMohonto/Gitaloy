@@ -17,7 +17,8 @@ choice; that is never a fee. Many **organizations** run many schools each, in ma
 - **Para**: the part of a village a child comes from; written on the student and counted in reports.
 - **Offering** (table `offerings`): pranami, rice or other gifts, entered with attendance or on their own.
 - **Inspection**: a field inspector's visit report, open until its action is done.
-- **Class**: optional. There are no Gita levels; every student is followed on their own.
+- **Class**: optional. There are no Gita levels; every student is followed on their own. A teacher can write a class that is not in the
+  list; it is kept for that school only (`classes.center_id`, `classIdFor()`).
 - **Verses** (table `student_verses`): which of the 700 verses in 18 chapters a student knows by heart (`includes/verses.php`).
 - **Lesson** (table `syllabuses`): what is taught, with kind, book, homework and method. Written for everyone (admin), for an
   organization or for one school. A teacher's own copy (`copied_from`) replaces the original in that school only.
@@ -25,21 +26,26 @@ choice; that is never a fee. Many **organizations** run many schools each, in ma
 - **Account of money** (`modules/finance/`): each school and each organization has its own. `donations.center_id` or
   `organization_id` is the receiver; `from_organization_id` marks money an organization gave to a school, so one row serves both accounts.
 - **Independent teacher**: a teacher whose school has no organization. They manage their own school.
-- **School options** (`centers.hidden_options`, `centers.rules`): a teacher switches off what the school does not do. Wrap such a part in`n  `schoolUses('pranami', $centerId)`; the list is `SCHOOL_OPTIONS`. It only tidies the pages, permissions stay separate.`n- **Instrument** (table `instruments`): what a school owns and its condition.
+- **School options** (`centers.hidden_options`, `centers.rules`): a teacher switches off what the school does not do. Wrap such a part in
+  `schoolUses('pranami', $centerId)`; the list is `SCHOOL_OPTIONS`. It only tidies the pages, permissions stay separate.
+- **Instrument** (table `instruments`): what a school owns and its condition.
 - **Message** (`modules/chat/`): text only, deleted after one month, never in backups. The rules on who may write to whom are in `chatPeopleSql()`.
 - **Academic year**: a named period (e.g. 2026–2027). Exactly one year is active at a time; all
   sessions, fees, tasks, and distributions link to a year.
-- **Session**: a teaching event at a center on a date (`Friday` or `Weekly`). Attendance is recorded
-  per student as Present/Absent.
+- **Session**: the class a school held on one date; one per school and date (`findSession()`). Attendance is recorded
+  per student as Present/Absent. `sessions.type` is filled from the date and not shown.
+- **Class days** (`centers.class_day`): one or more days, such as `Monday,Friday`; read with `classDays()`. A class can also be held on any other date.
 - **Attendance + Friday fee**: when marking attendance, staff can also collect the Friday fee
   per student in the same step, creating a paid fee record.
 - **Fee**: billed per head (`Admission` once a year per student, `Monthly` or `Friday`), with amount, paid amount, status
   (Paid / Partial / Unpaid), and optional linked session/month.
-- **Task**: an assignment for a class/subject with total marks; results are per student
-  (obtained marks, completed flag).
+- **Homework and tests** (table `tasks`, column `kind`): marks are optional for homework. `task_results.completed` is 1 (done) or 0 (not done);
+  no row means the teacher has not checked it yet. Students see their work before it is checked.
+- **Student ranking** (`studentScores()` in `modules/performance/performance_db.php`): attendance 40, homework 20, marks 20, new verses 20.
 - **Distribution**: a plan scoped to a division or district for one item with a target quantity.
   Actual per-student distributions are recorded against the plan.
-- **Student ID**: auto-generated as `GIT-#####` (e.g. GIT-00001), used as the student's login username.
+- **Student ID**: auto-generated as `GIT-#####` (e.g. GIT-00001), used as the student's login username. Typing it in any
+  student search opens the profile (`findStudentByCode()`), inside the user's own schools only.
 
 ## Roles
 
