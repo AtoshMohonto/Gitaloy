@@ -1,0 +1,10 @@
+# Database password and other server settings
+config/config.local.php
+# Files people upload
+uploads/*
+!uploads/.htaccess
+!uploads/documents/
+uploads/documents/*
+!uploads/documents/.htaccess
+# A backup waiting to be restored
+data/backup.zip

@@ -1,54 +1,17 @@
 <?php
 require_once __DIR__ . '/../../includes/helpers.php';
 
-/**
- * Scope SQL for session queries. Sessions scope through their center's village chain.
- * Returns [filter, joins].
- */
-function getSessionScopeSql(): array
-{
-    $role = (int) ($_SESSION['role_id'] ?? 0);
-    if ($role === ROLE_ADMIN) {
-        return [' 1=1 ', ''];
-    }
-    $user = currentUser();
-    if ($role === ROLE_TEACHER) {
-        return [' ss.center_id = ' . (int) ($user['center_id'] ?? 0) . ' ', ''];
-    }
-    if (($user['scope_type'] ?? '') === 'district') {
-        return [
-            ' d.id = ' . (int) ($user['scope_id'] ?? 0) . ' ',
-            'LEFT JOIN centers c ON c.id = ss.center_id
-             LEFT JOIN villages v ON v.id = c.village_id
-             LEFT JOIN upazilas up ON up.id = v.upazila_id
-             LEFT JOIN districts d ON d.id = up.district_id
-             LEFT JOIN divisions dv ON dv.id = d.division_id',
-        ];
-    }
-    if (($user['scope_type'] ?? '') === 'division') {
-        return [
-            ' dv.id = ' . (int) ($user['scope_id'] ?? 0) . ' ',
-            'LEFT JOIN centers c ON c.id = ss.center_id
-             LEFT JOIN villages v ON v.id = c.village_id
-             LEFT JOIN upazilas up ON up.id = v.upazila_id
-             LEFT JOIN districts d ON d.id = up.district_id
-             LEFT JOIN divisions dv ON dv.id = d.division_id',
-        ];
-    }
-    return [' 0 ', ''];
-}
-
 function getSessions(array $filters = []): array
 {
     $pdo = getDbConnection();
-    [$sessionFilter, $sessionJoins] = getSessionScopeSql();
+    $sessionFilter = centerScopeSql('ss.center_id');
 
     $sql = "SELECT ss.*, c.name AS center_name, u.name AS teacher_name,
-                   (SELECT COUNT(*) FROM attendance a WHERE a.session_id = ss.id) AS marked_count
+                   (SELECT COUNT(*) FROM attendance a WHERE a.session_id = ss.id) AS marked_count,
+                   (SELECT COUNT(*) FROM attendance a WHERE a.session_id = ss.id AND a.status = 'Present') AS present_count
             FROM sessions ss
             LEFT JOIN centers c ON c.id = ss.center_id
             LEFT JOIN users u ON u.id = ss.teacher_id
-            $sessionJoins
             WHERE $sessionFilter";
 
     $params = [];
@@ -69,7 +32,7 @@ function getSessions(array $filters = []): array
         $params[] = $filters['to'];
     }
 
-    $sql .= ' ORDER BY ss.session_date DESC, ss.id DESC';
+    $sql .= ' ORDER BY ss.session_date DESC, ss.id DESC LIMIT 200';
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
@@ -79,11 +42,10 @@ function getSessions(array $filters = []): array
 function getSessionById(int $id): ?array
 {
     $pdo = getDbConnection();
-    [$sessionFilter, $sessionJoins] = getSessionScopeSql();
+    $sessionFilter = centerScopeSql('ss.center_id');
     $stmt = $pdo->prepare("SELECT ss.*, c.name AS center_name, c.village_id
                            FROM sessions ss
                            LEFT JOIN centers c ON c.id = ss.center_id
-                           $sessionJoins
                            WHERE ss.id = ? AND $sessionFilter");
     $stmt->execute([$id]);
     $row = $stmt->fetch();
@@ -103,6 +65,13 @@ function createSession(array $data): int
         $data['notes'],
     ]);
     return (int) $pdo->lastInsertId();
+}
+
+function findSession(int $centerId, string $date, string $type): int
+{
+    $stmt = getDbConnection()->prepare('SELECT id FROM sessions WHERE center_id = ? AND session_date = ? AND type = ? LIMIT 1');
+    $stmt->execute([$centerId, $date, $type]);
+    return (int) $stmt->fetchColumn();
 }
 
 function deleteSession(int $id): void
@@ -141,15 +110,18 @@ function getAttendanceForSession(int $sessionId): array
     return $map;
 }
 
+/** Saves Present/Absent for students of this session's own center; other ids are ignored. */
 function saveAttendance(int $sessionId, array $statuses): void
 {
     $pdo = getDbConnection();
+    $stmt = $pdo->prepare('SELECT s.id FROM students s JOIN sessions ss ON ss.center_id = s.center_id WHERE ss.id = ?');
+    $stmt->execute([$sessionId]);
+    $allowed = array_flip($stmt->fetchAll(PDO::FETCH_COLUMN));
     $pdo->beginTransaction();
     try {
-        $pdo->prepare('DELETE FROM attendance WHERE session_id = ?')->execute([$sessionId]);
-        $insert = $pdo->prepare('INSERT INTO attendance (session_id, student_id, status) VALUES (?, ?, ?)');
+        $insert = $pdo->prepare('INSERT INTO attendance (session_id, student_id, status) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE status = VALUES(status)');
         foreach ($statuses as $studentId => $status) {
-            if ($status === 'Present' || $status === 'Absent') {
+            if (isset($allowed[$studentId]) && ($status === 'Present' || $status === 'Absent')) {
                 $insert->execute([$sessionId, (int) $studentId, $status]);
             }
         }
@@ -163,8 +135,7 @@ function saveAttendance(int $sessionId, array $statuses): void
 function attendanceStats(?int $yearId = null): array
 {
     $pdo = getDbConnection();
-    $centerFilter = getCenterScopeFilter('ss');
-    $centerJoins = getCenterScopeJoins('ss');
+    $centerFilter = centerScopeSql('ss.center_id');
     $yearFilter = $yearId ? ' AND ss.year_id = ' . (int) $yearId : '';
 
     $stmt = $pdo->query(
@@ -172,7 +143,6 @@ function attendanceStats(?int $yearId = null): array
                 COUNT(a.id) AS records,
                 COALESCE(SUM(a.status = 'Present'), 0) AS present
          FROM sessions ss
-         $centerJoins
          LEFT JOIN attendance a ON a.session_id = ss.id
          WHERE $centerFilter$yearFilter"
     );

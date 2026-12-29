@@ -1,163 +1,95 @@
 <?php
+/** Attendance and marks of every student this year, by class, village or para. */
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/helpers.php';
-require_once __DIR__ . '/../students/student_db.php';
-require_once __DIR__ . '/../fees/fee_db.php';
+require_once __DIR__ . '/../../includes/ui.php';
 
 requirePermission('progress.view');
-
 $pdo = getDbConnection();
 $yearId = activeYearId();
+$centers = getScopedCenters();
+$centerId = (int) ($_GET['center_id'] ?? 0);
+$groups = ['para' => ['By para', "COALESCE(s.para, '')"], 'village' => ['By village', "COALESCE(v.name, '')"], 'class' => ['By class', "COALESCE(cl.name, '')"]];
+$group = isset($groups[$_GET['group'] ?? '']) ? $_GET['group'] : 'para';
+$showFees = hasPermission('fees.view') && schoolUses('fees');
+$showMarks = schoolUses('tasks');
 
-$group = $_GET['group'] ?? 'class';
-if (!in_array($group, ['class', 'village'], true)) {
-    $group = 'class';
+$where = "s.status = 'Active' AND " . getStudentScopeFilter('s') . ($centerId ? " AND s.center_id = $centerId" : '');
+
+// One small query per subject, joined in PHP: much faster than one large join when there are many schools.
+$sessionScope = centerScopeSql('ss.center_id') . ($centerId ? " AND ss.center_id = $centerId" : '');
+$byStudent = fn(string $sql): array => $pdo->query($sql)->fetchAll(PDO::FETCH_UNIQUE);
+$attendance = $byStudent("SELECT a.student_id, SUM(a.status = 'Present') AS present, COUNT(*) AS total
+    FROM attendance a JOIN sessions ss ON ss.id = a.session_id WHERE ss.year_id = $yearId AND $sessionScope GROUP BY a.student_id");
+$marks = $byStudent("SELECT tr.student_id, SUM(tr.obtained_marks) AS got, SUM(t.total_marks) AS possible
+    FROM task_results tr JOIN tasks t ON t.id = tr.task_id WHERE t.year_id = $yearId GROUP BY tr.student_id");
+$dues = $showFees ? $byStudent("SELECT f.student_id, SUM(f.amount - f.paid_amount) AS due FROM fees f WHERE f.year_id = $yearId GROUP BY f.student_id") : [];
+
+$summary = [];
+$labels = $pdo->query("SELECT s.id, {$groups[$group][1]} AS label FROM students s
+    LEFT JOIN classes cl ON cl.id = s.class_id LEFT JOIN villages v ON v.id = s.village_id WHERE $where");
+foreach ($labels as ['id' => $id, 'label' => $label]) {
+    $sum = &$summary[$label];
+    $sum ??= ['label' => (string) $label, 'students' => 0, 'present' => 0, 'total' => 0, 'got' => 0, 'possible' => 0, 'due' => 0];
+    $sum['students']++;
+    $sum['present'] += $attendance[$id]['present'] ?? 0;
+    $sum['total'] += $attendance[$id]['total'] ?? 0;
+    $sum['got'] += $marks[$id]['got'] ?? 0;
+    $sum['possible'] += $marks[$id]['possible'] ?? 0;
+    $sum['due'] += $dues[$id]['due'] ?? 0;
+    unset($sum);
 }
-
-$students = getStudents([]);
-
-$rows = [];
-foreach ($students as $student) {
-    $att = getStudentAttendanceSummary((int) $student['id'], $yearId);
-    $marks = getStudentMarksSummary((int) $student['id'], $yearId);
-    $fees = getStudentFeeSummary((int) $student['id'], $yearId);
-
-    $rows[] = [
-        'student' => $student,
-        'attendance' => $att,
-        'marks' => $marks,
-        'fees' => $fees,
-    ];
+ksort($summary);
+foreach ($summary as &$sum) {
+    $sum['attendance'] = $sum['total'] > 0 ? $sum['present'] / $sum['total'] * 100 : null;
+    $sum['marks'] = $sum['possible'] > 0 ? $sum['got'] / $sum['possible'] * 100 : null;
 }
+unset($sum);
 
-$groups = [];
-foreach ($rows as $row) {
-    $key = $group === 'class' ? ($row['student']['class_name'] ?: 'No class') : ($row['student']['village_name'] ?: 'No village');
-    if (!isset($groups[$key])) {
-        $groups[$key] = ['count' => 0, 'att_sum' => 0, 'mark_pct_sum' => 0, 'fee_billed' => 0, 'fee_paid' => 0];
-    }
-    $groups[$key]['count']++;
-    $groups[$key]['att_sum'] += $row['attendance']['rate'];
-    $groups[$key]['mark_pct_sum'] += $row['marks']['pct'];
-    $groups[$key]['fee_billed'] += $row['fees']['billed'];
-    $groups[$key]['fee_paid'] += $row['fees']['paid'];
+$perPage = 50;
+$page = max(1, (int) ($_GET['page'] ?? 1));
+$rows = $pdo->query("SELECT s.id, s.name, s.student_id, s.para, cl.name AS class_name FROM students s
+    LEFT JOIN classes cl ON cl.id = s.class_id WHERE $where ORDER BY s.name, s.id LIMIT " . ($perPage + 1) . ' OFFSET ' . ($page - 1) * $perPage)->fetchAll();
+foreach ($rows as &$row) {
+    $row += ($attendance[$row['id']] ?? ['present' => 0, 'total' => 0]) + ($marks[$row['id']] ?? ['got' => null, 'possible' => 0]) + ($dues[$row['id']] ?? ['due' => 0]);
 }
+unset($row);
+$hasNext = count($rows) > $perPage;
+$rows = array_slice($rows, 0, $perPage);
+$percent = fn($value): string => $value === null ? '—' : num(round((float) $value)) . '%';
+$link = fn(array $change): string => '?' . e(http_build_query(array_filter(array_merge(['group' => $group, 'center_id' => $centerId], $change))));
 
-foreach ($groups as $key => $g) {
-    $groups[$key]['att_avg'] = round($g['att_sum'] / max($g['count'], 1), 1);
-    $groups[$key]['mark_avg'] = round($g['mark_pct_sum'] / max($g['count'], 1), 1);
-    $groups[$key]['fee_due'] = round($g['fee_billed'] - $g['fee_paid'], 2);
-}
-
-ksort($groups);
-
-require_once __DIR__ . '/../../includes/header.php';
+pageStart(t('Progress'), t('Daily work'), t('How regularly children come, and how well they are learning this year.'));
 ?>
-<div class="flex-1 flex bg-emerald-50/40">
-    <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
-        <div class="max-w-7xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-    <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-    <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-    <div class="relative z-10 px-6 py-8 sm:px-8">
-        <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">Performance overview</p>
-        <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Progress</h1>
-        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Attendance and task performance grouped <?= $group === 'class' ? 'by class' : 'by village' ?> for the active academic year.</p>
-    </div>
-</section>
-
-            <div class="flex flex-wrap items-center gap-2">
-                <a href="<?= appBaseUrl() ?>/modules/progress/index.php?group=class" class="rounded-full px-5 py-2 text-sm font-semibold <?= $group === 'class' ? 'bg-slate-900 text-white' : 'border border-emerald-200 bg-white text-slate-700' ?>">By class</a>
-                <a href="<?= appBaseUrl() ?>/modules/progress/index.php?group=village" class="rounded-full px-5 py-2 text-sm font-semibold <?= $group === 'village' ? 'bg-slate-900 text-white' : 'border border-emerald-200 bg-white text-slate-700' ?>">By village</a>
-            </div>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Summary</h2>
-                <div class="mt-4 overflow-x-auto">
-                    <table class="w-full min-w-[800px] text-left text-sm">
-                        <thead>
-                            <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                <th class="px-3 py-3"><?= $group === 'class' ? 'Class' : 'Village' ?></th>
-                                <th class="px-3 py-3">Students</th>
-                                <th class="px-3 py-3">Attendance</th>
-                                <th class="px-3 py-3">Performance</th>
-                                <th class="px-3 py-3 text-right">Fee paid</th>
-                                <th class="px-3 py-3 text-right">Fee due</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <?php if (empty($groups)): ?>
-                                <tr><td colspan="6" class="px-3 py-10 text-center text-slate-500">No students found.</td></tr>
-                            <?php endif; ?>
-                            <?php foreach ($groups as $name => $g): ?>
-                                <tr class="bg-white">
-                                    <td class="px-3 py-4 font-semibold text-slate-800"><?= htmlspecialchars($name) ?></td>
-                                    <td class="px-3 py-4 text-slate-600"><?= $g['count'] ?></td>
-                                    <td class="px-3 py-4">
-                                        <div class="flex items-center gap-3">
-                                            <div class="h-2 w-32 rounded-full bg-slate-200"><div class="h-2 rounded-full <?= $g['att_avg'] >= 75 ? 'bg-emerald-600' : ($g['att_avg'] >= 50 ? 'bg-amber-500' : 'bg-red-500') ?>" style="width:<?= min(100, $g['att_avg']) ?>%"></div></div>
-                                            <span class="text-xs font-semibold text-slate-700"><?= $g['att_avg'] ?>%</span>
-                                        </div>
-                                    </td>
-                                    <td class="px-3 py-4">
-                                        <div class="flex items-center gap-3">
-                                            <div class="h-2 w-32 rounded-full bg-slate-200"><div class="h-2 rounded-full <?= $g['mark_avg'] >= 75 ? 'bg-emerald-600' : ($g['mark_avg'] >= 50 ? 'bg-amber-500' : 'bg-red-500') ?>" style="width:<?= min(100, $g['mark_avg']) ?>%"></div></div>
-                                            <span class="text-xs font-semibold text-slate-700"><?= $g['mark_avg'] ?>%</span>
-                                        </div>
-                                    </td>
-                                    <td class="px-3 py-4 text-right text-emerald-700 font-semibold"><?= number_format($g['fee_paid'], 2) ?></td>
-                                    <td class="px-3 py-4 text-right <?= $g['fee_due'] > 0 ? 'text-amber-600 font-semibold' : 'text-slate-500' ?>"><?= number_format($g['fee_due'], 2) ?></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Student detail (<?= count($rows) ?>)</h2>
-                <div class="mt-4 overflow-x-auto">
-                    <table class="w-full min-w-[1000px] text-left text-sm">
-                        <thead>
-                            <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                <th class="px-3 py-3">Student</th>
-                                <th class="px-3 py-3">Class</th>
-                                <th class="px-3 py-3">Village</th>
-                                <th class="px-3 py-3">Attendance</th>
-                                <th class="px-3 py-3">Tasks</th>
-                                <th class="px-3 py-3 text-right">Fee due</th>
-                                <th class="px-3 py-3"></th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <?php foreach ($rows as $row): ?>
-                                <tr class="bg-white">
-                                    <td class="px-3 py-4">
-                                        <p class="font-semibold text-slate-800"><?= htmlspecialchars($row['student']['name']) ?></p>
-                                        <p class="text-xs text-slate-500"><?= htmlspecialchars($row['student']['student_id']) ?></p>
-                                    </td>
-                                    <td class="px-3 py-4 text-slate-600"><?= htmlspecialchars($row['student']['class_name'] ?: '—') ?></td>
-                                    <td class="px-3 py-4 text-slate-600"><?= htmlspecialchars($row['student']['village_name'] ?: '—') ?></td>
-                                    <td class="px-3 py-4">
-                                        <span class="font-semibold <?= $row['attendance']['rate'] >= 75 ? 'text-emerald-700' : ($row['attendance']['rate'] >= 50 ? 'text-amber-600' : 'text-red-600') ?>"><?= $row['attendance']['rate'] ?>%</span>
-                                        <span class="text-xs text-slate-400">(<?= $row['attendance']['present'] ?>/<?= $row['attendance']['total'] ?>)</span>
-                                    </td>
-                                    <td class="px-3 py-4">
-                                        <span class="font-semibold <?= $row['marks']['pct'] >= 75 ? 'text-emerald-700' : ($row['marks']['pct'] >= 50 ? 'text-amber-600' : 'text-red-600') ?>"><?= $row['marks']['pct'] ?>%</span>
-                                        <span class="text-xs text-slate-400">(<?= $row['marks']['completed'] ?>/<?= $row['marks']['tasks'] ?> tasks)</span>
-                                    </td>
-                                    <td class="px-3 py-4 text-right <?= $row['fees']['due'] > 0 ? 'text-amber-600 font-semibold' : 'text-emerald-700' ?>"><?= number_format($row['fees']['due'], 2) ?></td>
-                                    <td class="px-3 py-4">
-                                        <a href="<?= appBaseUrl() ?>/modules/students/view.php?id=<?= (int) $row['student']['id'] ?>" class="rounded-full border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-slate-700">View</a>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-        </div>
-    </main>
+<div class="flex flex-wrap gap-2">
+    <?php foreach ($groups as $key => [$label]): ?><a href="<?= $link(['group' => $key]) ?>" class="<?= $key === $group ? UI_BTN : UI_BTN_LIGHT ?>" <?= $key === $group ? 'aria-current="true"' : '' ?>><?= t($label) ?></a><?php endforeach; ?>
+    <?php if (count($centers) > 1): ?><form method="get"><input type="hidden" name="group" value="<?= $group ?>"><select name="center_id" onchange="this.form.submit()" aria-label="<?= t('School') ?>" class="<?= UI_INPUT ?>"><?= options($centers, $centerId ?: null, t('All schools')) ?></select></form><?php endif; ?>
 </div>
-<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
+<section class="<?= UI_CARD ?>">
+    <h2 class="text-lg font-bold text-slate-900"><?= t('Summary') ?></h2>
+    <?php if (!$summary): ?><p class="mt-3 text-sm text-slate-500"><?= t('No students yet.') ?></p><?php endif; ?>
+    <ul class="mt-3 space-y-4">
+        <?php foreach ($summary as $row): ?>
+            <li>
+                <p class="flex flex-wrap items-baseline justify-between gap-x-3"><b class="text-slate-900"><?= e($row['label'] !== '' ? t($row['label']) : t('Not written')) ?></b><span class="text-sm text-slate-600"><?= t('%s students', num($row['students'])) ?><?= $showFees && $row['due'] > 0 ? ' · ' . t('Due ৳ %s', money($row['due'])) : '' ?></span></p>
+                <?php foreach (['attendance' => 'Attendance'] + ($showMarks ? ['marks' => 'Marks'] : []) as $key => $label): ?>
+                    <div class="mt-1.5 flex items-center gap-3 text-sm"><span class="w-20 shrink-0 text-slate-600"><?= t($label) ?></span><span class="h-2 flex-1 rounded bg-slate-100"><span class="block h-2 rounded bg-emerald-600" style="width:<?= min(100, round((float) $row[$key])) ?>%"></span></span><span class="w-12 shrink-0 text-right font-semibold"><?= $percent($row[$key]) ?></span></div>
+                <?php endforeach; ?>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+<section class="<?= UI_CARD ?>">
+    <h2 class="text-lg font-bold text-slate-900"><?= t('Each student') ?></h2>
+    <ul class="mt-2 divide-y divide-slate-100">
+        <?php foreach ($rows as $row): ?>
+            <li><a href="<?= appBaseUrl() ?>/modules/students/view.php?id=<?= (int) $row['id'] ?>" class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg py-3 hover:bg-emerald-50">
+                <span class="min-w-0 flex-1 basis-52"><span class="block truncate font-semibold text-slate-900"><?= e($row['name']) ?></span><span class="block truncate text-xs text-slate-600"><?= e(implode(' · ', array_filter([$row['student_id'], $row['class_name'] ? t($row['class_name']) : '', $row['para']]))) ?></span></span>
+                <span class="text-sm"><?= t('Attendance') ?> <b><?= $percent($row['total'] > 0 ? $row['present'] / $row['total'] * 100 : null) ?></b> <span class="text-slate-500">(<?= num($row['present']) ?>/<?= num($row['total']) ?>)</span></span>
+                <?php if ($showMarks): ?><span class="text-sm"><?= t('Marks') ?> <b><?= $percent($row['possible'] > 0 ? $row['got'] / $row['possible'] * 100 : null) ?></b></span><?php endif; ?>
+                <?php if ($showFees && $row['due'] > 0): ?><span class="text-sm text-amber-800"><?= t('Due ৳ %s', money($row['due'])) ?></span><?php endif; ?>
+            </a></li>
+        <?php endforeach; ?>
+    </ul>
+    <?php if ($page > 1 || $hasNext): ?><nav class="mt-4 flex justify-between" aria-label="<?= t('Pages') ?>"><?php if ($page > 1): ?><a class="<?= UI_BTN_LIGHT ?>" href="<?= $link(['page' => $page - 1]) ?>"><?= t('Previous') ?></a><?php else: ?><span></span><?php endif; ?><?php if ($hasNext): ?><a class="<?= UI_BTN_LIGHT ?>" href="<?= $link(['page' => $page + 1]) ?>"><?= t('Next') ?></a><?php endif; ?></nav><?php endif; ?>
+</section>
+<?php pageEnd(); ?>

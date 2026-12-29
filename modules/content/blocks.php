@@ -21,7 +21,7 @@ $sectionsConfig = [
         'label' => 'Programs & Causes',
         'icon' => 'heart-handshake',
         'fields' => ['icon', 'title', 'body'],
-        'hint' => 'Cards describing what the program does, e.g. "Free Quran & Bangla classes".',
+        'hint' => 'Cards describing what the program does, e.g. "Bhajan and kirtan".',
     ],
     'gallery' => [
         'label' => 'Gallery',
@@ -34,6 +34,12 @@ $sectionsConfig = [
         'icon' => 'newspaper',
         'fields' => ['image', 'title', 'body', 'link_url'],
         'hint' => 'News/update cards on the landing page, newest first.',
+    ],
+    'faq' => [
+        'label' => 'Common questions',
+        'icon' => 'circle-help',
+        'fields' => ['title', 'body'],
+        'hint' => 'Title = the question, description = the answer. Google and AI search also read these.',
     ],
     'testimonial' => [
         'label' => 'Testimonials',
@@ -73,7 +79,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'body' => trim($_POST['body'] ?? ''),
                 'icon' => trim($_POST['icon'] ?? ''),
                 'stat_value' => trim($_POST['stat_value'] ?? ''),
-                'link_url' => trim($_POST['link_url'] ?? ''),
+                'link_url' => preg_match('~^https?://~i', trim($_POST['link_url'] ?? '')) ? trim($_POST['link_url']) : '',
             ];
 
             if (in_array('image', $fields, true) && !empty($_FILES['image']['name'])) {
@@ -138,40 +144,38 @@ require_once __DIR__ . '/../../includes/header.php';
 ?>
 <div class="flex-1 flex bg-emerald-50/40">
     <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
+    <main class="min-w-0 flex-1 p-4 sm:p-6 lg:p-10">
         <div class="max-w-7xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-                <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-                <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-                <div class="relative z-10 px-6 py-8 sm:px-8">
-                    <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">System administration</p>
-                    <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Content Blocks</h1>
-                    <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Add, edit, reorder, or remove repeatable items on the landing page — stats, programs, gallery photos, updates, and testimonials. Add as many as you need, any time.</p>
-                    <a href="<?= appBaseUrl() ?>/modules/content/index.php" class="mt-4 inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 px-3.5 py-2 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500/10">
-                        <i data-lucide="arrow-left" class="h-4 w-4"></i>Back to Frontend Content
+            <section>
+                <div>
+                    <h1 class="text-2xl font-extrabold text-slate-900"><?= t('Content Blocks') ?></h1>
+                    <p class="mt-1 max-w-2xl text-sm text-slate-600"><?= t('Add, edit, reorder, or remove repeatable items on the landing page — stats, programs, gallery photos, updates, and testimonials. Add as many as you need, any time.') ?></p>
+                    <a href="<?= appBaseUrl() ?>/modules/content/index.php" class="mt-4 inline-flex items-center gap-2 rounded-lg border border-emerald-200 px-3.5 py-2.5 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-50">
+                        <i data-lucide="arrow-left" class="h-4 w-4"></i><?= t('Back to Frontend Content') ?>
+
                     </a>
                 </div>
             </section>
 
             <?php if ($success !== null): ?>
-                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars($success) ?></div>
+                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars(t($success)) ?></div>
             <?php endif; ?>
             <?php if ($error !== null): ?>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars($error) ?></div>
+                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars(t($error)) ?></div>
             <?php endif; ?>
 
             <div class="flex flex-wrap gap-2">
                 <?php foreach ($sectionsConfig as $key => $cfg): ?>
                     <a href="<?= appBaseUrl() ?>/modules/content/blocks.php?section=<?= urlencode($key) ?>" class="inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm font-bold transition <?= $key === $section ? 'border-emerald-900 bg-emerald-900 text-white' : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50' ?>">
-                        <i data-lucide="<?= htmlspecialchars($cfg['icon']) ?>" class="h-4 w-4"></i><?= htmlspecialchars($cfg['label']) ?>
+                        <i data-lucide="<?= htmlspecialchars($cfg['icon']) ?>" class="h-4 w-4"></i><?= htmlspecialchars(t($cfg['label'])) ?>
                     </a>
                 <?php endforeach; ?>
             </div>
 
             <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
                 <header class="flex flex-wrap items-center gap-2 border-b border-emerald-100 px-5 py-4">
-                    <h2 class="text-base font-bold text-slate-800"><?= $editBlock ? 'Edit item' : 'Add item' ?> — <?= htmlspecialchars($config['label']) ?></h2>
-                    <p class="ml-auto text-xs font-medium text-slate-400"><?= htmlspecialchars($config['hint']) ?></p>
+                    <h2 class="text-base font-bold text-slate-800"><?= $editBlock ? t('Edit item') : t('Add item') ?> — <?= htmlspecialchars(t($config['label'])) ?></h2>
+                    <p class="ml-auto text-xs font-medium text-slate-500"><?= htmlspecialchars(t($config['hint'])) ?></p>
                 </header>
                 <form method="post" enctype="multipart/form-data" class="p-5 space-y-4">
                     <?= csrfField() ?>
@@ -182,59 +186,59 @@ require_once __DIR__ . '/../../includes/header.php';
                     <div class="grid gap-4 md:grid-cols-2">
                         <?php if (in_array('icon', $config['fields'], true)): ?>
                             <div>
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-icon">Icon</label>
-                                <input id="b-icon" name="icon" type="text" value="<?= htmlspecialchars($editBlock['icon'] ?? '') ?>" placeholder="e.g. users, heart-handshake, book-open" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
-                                <p class="mt-1 text-xs text-slate-400">Any <a href="https://lucide.dev/icons" target="_blank" rel="noopener" class="underline">Lucide</a> icon name.</p>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-icon"><?= t('Icon') ?></label>
+                                <input id="b-icon" name="icon" type="text" value="<?= htmlspecialchars($editBlock['icon'] ?? '') ?>" placeholder="<?= t('e.g. users, heart-handshake, book-open') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
+                                <p class="mt-1 text-xs text-slate-500"><?= t('Any') ?> <a href="https://lucide.dev/icons" target="_blank" rel="noopener" class="underline"><?= t('Lucide') ?></a> <?= t('icon name.') ?></p>
                             </div>
                         <?php endif; ?>
                         <?php if (in_array('stat_value', $config['fields'], true)): ?>
                             <div>
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-value">Value</label>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-value"><?= t('Value') ?></label>
                                 <input id="b-value" name="stat_value" type="text" value="<?= htmlspecialchars($editBlock['stat_value'] ?? '') ?>" placeholder="e.g. 1,200+" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                             </div>
                         <?php endif; ?>
                         <?php if (in_array('title', $config['fields'], true)): ?>
                             <div class="<?= $section === 'stat' ? '' : 'md:col-span-2' ?>">
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-title"><?= $section === 'testimonial' ? 'Name' : 'Title' ?></label>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-title"><?= $section === 'testimonial' ? t('Name') : t('Title') ?></label>
                                 <input id="b-title" name="title" type="text" value="<?= htmlspecialchars($editBlock['title'] ?? '') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                             </div>
                         <?php endif; ?>
                         <?php if (in_array('subtitle', $config['fields'], true)): ?>
                             <div>
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-subtitle"><?= $section === 'testimonial' ? 'Role (e.g. Guardian, Volunteer)' : 'Subtitle' ?></label>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-subtitle"><?= $section === 'testimonial' ? t('Role (e.g. Guardian, Volunteer)') : t('Subtitle') ?></label>
                                 <input id="b-subtitle" name="subtitle" type="text" value="<?= htmlspecialchars($editBlock['subtitle'] ?? '') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                             </div>
                         <?php endif; ?>
                         <?php if (in_array('link_url', $config['fields'], true)): ?>
                             <div>
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-link">Link (optional)</label>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-link"><?= t('Link (optional)') ?></label>
                                 <input id="b-link" name="link_url" type="text" value="<?= htmlspecialchars($editBlock['link_url'] ?? '') ?>" placeholder="https://..." class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                             </div>
                         <?php endif; ?>
                         <?php if (in_array('body', $config['fields'], true)): ?>
                             <div class="md:col-span-2">
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-body"><?= $section === 'testimonial' ? 'Quote' : 'Description' ?></label>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-body"><?= $section === 'testimonial' ? t('Quote') : t('Description') ?></label>
                                 <textarea id="b-body" name="body" rows="3" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"><?= htmlspecialchars($editBlock['body'] ?? '') ?></textarea>
                             </div>
                         <?php endif; ?>
                         <?php if (in_array('image', $config['fields'], true)): ?>
                             <div class="md:col-span-2">
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="b-image">Photo</label>
+                                <label class="mb-1 block text-xs font-semibold text-slate-500" for="b-image"><?= t('Photo') ?></label>
                                 <?php if (!empty($editBlock['image'])): ?>
                                     <img src="<?= appBaseUrl() ?>/<?= htmlspecialchars($editBlock['image']) ?>" alt="" class="mb-2 h-24 w-40 rounded-xl border border-emerald-100 object-cover">
                                 <?php endif; ?>
                                 <input id="b-image" name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="block w-full max-w-sm text-sm text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-900 file:px-3 file:py-2 file:text-xs file:font-bold file:text-white hover:file:bg-emerald-700">
-                                <p class="mt-1 text-xs text-slate-400"><?= $editBlock ? 'Leave empty to keep the current photo.' : 'Required.' ?></p>
+                                <p class="mt-1 text-xs text-slate-500"><?= $editBlock ? t('Leave empty to keep the current photo.') : t('Required.') ?></p>
                             </div>
                         <?php endif; ?>
                     </div>
 
                     <div class="flex items-center justify-end gap-2 border-t border-emerald-100 pt-4">
                         <?php if ($editBlock): ?>
-                            <a href="<?= appBaseUrl() ?>/modules/content/blocks.php?section=<?= urlencode($section) ?>" class="inline-flex items-center gap-2 rounded-lg border border-emerald-200 px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-emerald-50">Cancel</a>
+                            <a href="<?= appBaseUrl() ?>/modules/content/blocks.php?section=<?= urlencode($section) ?>" class="inline-flex items-center gap-2 rounded-lg border border-emerald-200 px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-emerald-50"><?= t('Cancel') ?></a>
                         <?php endif; ?>
                         <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700">
-                            <i data-lucide="save" class="h-4 w-4"></i><?= $editBlock ? 'Save changes' : 'Add item' ?>
+                            <i data-lucide="save" class="h-4 w-4"></i><?= $editBlock ? t('Save changes') : t('Add item') ?>
                         </button>
                     </div>
                 </form>
@@ -242,12 +246,12 @@ require_once __DIR__ . '/../../includes/header.php';
 
             <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
                 <header class="flex flex-wrap items-center gap-2 border-b border-emerald-100 px-5 py-4">
-                    <h2 class="text-base font-bold text-slate-800">Current items</h2>
-                    <p class="ml-auto text-xs font-medium text-slate-400"><?= count($items) ?> total</p>
+                    <h2 class="text-base font-bold text-slate-800"><?= t('Current items') ?></h2>
+                    <p class="ml-auto text-xs font-medium text-slate-500"><?= count($items) ?> <?= t('total') ?></p>
                 </header>
                 <div class="divide-y divide-emerald-50">
                     <?php if (empty($items)): ?>
-                        <p class="p-5 text-sm text-slate-500">Nothing here yet — use the form above to add the first item.</p>
+                        <p class="p-5 text-sm text-slate-500"><?= t('Nothing here yet — use the form above to add the first item.') ?></p>
                     <?php endif; ?>
                     <?php foreach ($items as $i => $item): ?>
                         <div class="flex flex-wrap items-center gap-4 p-4">
@@ -263,13 +267,13 @@ require_once __DIR__ . '/../../includes/header.php';
                                     <?php if (!empty($item['stat_value'])): ?>
                                         <span class="text-sm font-extrabold text-emerald-700"><?= htmlspecialchars($item['stat_value']) ?></span>
                                     <?php endif; ?>
-                                    <p class="truncate text-sm font-bold text-slate-900"><?= htmlspecialchars($item['title'] ?? '(untitled)') ?></p>
+                                    <p class="truncate text-sm font-bold text-slate-900"><?= htmlspecialchars($item['title'] ?? t('(untitled)')) ?></p>
                                     <?php if (!$item['is_active']): ?>
-                                        <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">Hidden</span>
+                                        <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500"><?= t('Hidden') ?></span>
                                     <?php endif; ?>
                                 </div>
                                 <?php if (!empty($item['subtitle'])): ?>
-                                    <p class="truncate text-xs font-semibold text-emerald-600"><?= htmlspecialchars($item['subtitle']) ?></p>
+                                    <p class="truncate text-xs font-semibold text-emerald-700"><?= htmlspecialchars($item['subtitle']) ?></p>
                                 <?php endif; ?>
                                 <?php if (!empty($item['body'])): ?>
                                     <p class="mt-1 line-clamp-2 text-xs text-slate-500"><?= htmlspecialchars($item['body']) ?></p>
@@ -282,7 +286,7 @@ require_once __DIR__ . '/../../includes/header.php';
                                     <input type="hidden" name="section" value="<?= htmlspecialchars($section) ?>">
                                     <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
                                     <input type="hidden" name="direction" value="up">
-                                    <button type="submit" <?= $i === 0 ? 'disabled' : '' ?> class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-30" title="Move up"><i data-lucide="chevron-up" class="h-4 w-4"></i></button>
+                                    <button type="submit" <?= $i === 0 ? 'disabled' : '' ?> class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-30" title="<?= t('Move up') ?>"><i data-lucide="chevron-up" class="h-4 w-4"></i></button>
                                 </form>
                                 <form method="post" class="inline">
                                     <?= csrfField() ?>
@@ -290,22 +294,22 @@ require_once __DIR__ . '/../../includes/header.php';
                                     <input type="hidden" name="section" value="<?= htmlspecialchars($section) ?>">
                                     <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
                                     <input type="hidden" name="direction" value="down">
-                                    <button type="submit" <?= $i === count($items) - 1 ? 'disabled' : '' ?> class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-30" title="Move down"><i data-lucide="chevron-down" class="h-4 w-4"></i></button>
+                                    <button type="submit" <?= $i === count($items) - 1 ? 'disabled' : '' ?> class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-30" title="<?= t('Move down') ?>"><i data-lucide="chevron-down" class="h-4 w-4"></i></button>
                                 </form>
-                                <a href="<?= appBaseUrl() ?>/modules/content/blocks.php?section=<?= urlencode($section) ?>&edit=<?= (int) $item['id'] ?>" class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50" title="Edit"><i data-lucide="pencil" class="h-4 w-4"></i></a>
+                                <a href="<?= appBaseUrl() ?>/modules/content/blocks.php?section=<?= urlencode($section) ?>&edit=<?= (int) $item['id'] ?>" class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50" title="<?= t('Edit') ?>"><i data-lucide="pencil" class="h-4 w-4"></i></a>
                                 <form method="post" class="inline">
                                     <?= csrfField() ?>
                                     <input type="hidden" name="action" value="toggle">
                                     <input type="hidden" name="section" value="<?= htmlspecialchars($section) ?>">
                                     <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
-                                    <button type="submit" class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50" title="<?= $item['is_active'] ? 'Hide' : 'Show' ?>"><i data-lucide="<?= $item['is_active'] ? 'eye-off' : 'eye' ?>" class="h-4 w-4"></i></button>
+                                    <button type="submit" class="grid h-8 w-8 place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50" title="<?= $item['is_active'] ? t('Hide') : t('Show') ?>"><i data-lucide="<?= $item['is_active'] ? 'eye-off' : 'eye' ?>" class="h-4 w-4"></i></button>
                                 </form>
-                                <form method="post" class="inline" onsubmit="return confirm('Delete this item?');">
+                                <form method="post" class="inline" onsubmit="return confirm(<?= tj('Delete this item?') ?>);">
                                     <?= csrfField() ?>
                                     <input type="hidden" name="action" value="delete">
                                     <input type="hidden" name="section" value="<?= htmlspecialchars($section) ?>">
                                     <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
-                                    <button type="submit" class="grid h-8 w-8 place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50" title="Delete"><i data-lucide="trash-2" class="h-4 w-4"></i></button>
+                                    <button type="submit" class="grid h-8 w-8 place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50" title="<?= t('Delete') ?>"><i data-lucide="trash-2" class="h-4 w-4"></i></button>
                                 </form>
                             </div>
                         </div>

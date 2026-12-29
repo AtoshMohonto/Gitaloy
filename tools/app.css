@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Hind Siliguri";
+  src: url("../fonts/hind-siliguri-bengali-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0-1CFA, U+200C-200D, U+20B9, U+25CC;
+}
+@font-face {
+  font-family: "Hind Siliguri";
+  src: url("../fonts/hind-siliguri-bengali-700-normal.woff2") format("woff2");
+  font-weight: 600 800;
+  font-display: swap;
+  unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0-1CFA, U+200C-200D, U+20B9, U+25CC;
+}
+@font-face {
+  font-family: "Hind Siliguri";
+  src: url("../fonts/hind-siliguri-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+2000-200B, U+2010-206F, U+20AC;
+}
+@font-face {
+  font-family: "Hind Siliguri";
+  src: url("../fonts/hind-siliguri-latin-700-normal.woff2") format("woff2");
+  font-weight: 600 800;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+2000-200B, U+2010-206F, U+20AC;
+}
+
+@layer base {
+  html { color-scheme: light; scroll-padding-top: 5rem; }
+  @media screen {
+    html.dark { color-scheme: dark; background: #0c1814; }
+    html.dark input:not([type="checkbox"]):not([type="radio"]), html.dark select, html.dark textarea { background-color: #0f1d18; color: #f1f6f3; }
+    html.dark input[type="checkbox"], html.dark input[type="radio"] { accent-color: #34d399; }
+    html.dark ::placeholder { color: #8fa39a; }
+  }
+  body { line-height: 1.6; overflow-wrap: anywhere; }
+  :focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+  input[type="checkbox"], input[type="radio"] { accent-color: #047857; }
+  /* Under 16px an iPhone zooms the page when a box is tapped. */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; min-height: 44px; }
+  }
+}
+
+@layer components {
+  .public h2 { @apply text-2xl font-extrabold leading-snug text-emerald-950 sm:text-3xl sm:leading-snug; text-wrap: balance; }
+  .public h3 { @apply text-lg font-bold text-emerald-950; }
+  .btn-saffron { @apply inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-amber-400 px-6 text-base font-bold transition hover:bg-amber-300; color: #022c22; }
+  .btn-outline { @apply inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-emerald-600 px-6 text-base font-bold text-white transition hover:bg-emerald-900; }
+}
+
+.skip-link { position: absolute; left: -999px; top: 0; z-index: 100; background: rgb(var(--b-white)); padding: 0.75rem 1rem; }
+.skip-link:focus { left: 0; }
+summary::-webkit-details-marker { display: none; }
+.faq summary { list-style: none; }
+.peek-button { min-height: 36px; font-size: 0.8125rem; font-weight: 600; color: rgb(var(--t-emerald-800)); text-decoration: underline; }
+.is-sending { opacity: 0.6; cursor: progress; }
+.toast { border-radius: 0.75rem; background: #064e3b; color: #fff; padding: 0.75rem 1rem; font-size: 0.875rem; font-weight: 600; box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); }
+.toast-error { background: #9f1239; }
+.sidebar-nav { scrollbar-width: thin; scrollbar-color: #065f46 transparent; }
+
+/* Room for the bottom bar on phones */
+.bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
+@media (max-width: 1023px) {
+  .has-bottom-nav .site-footer { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+}
+
+/* Tables read as cards on phones; app.js adds the column names. */
+@media (max-width: 639px) {
+  .card-table { min-width: 0 !important; display: block; }
+  .card-table thead { display: none; }
+  .card-table tbody { display: block; }
+  .card-table tr { display: block; padding: 0.5rem 0; }
+  .card-table td { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.375rem 0.25rem !important; text-align: right !important; }
+  .card-table td[data-label]::before { content: attr(data-label); flex-shrink: 0; font-size: 0.8125rem; color: rgb(var(--t-slate-600)); text-align: left; font-weight: 400; }
+  .card-table td:not([data-label]) { justify-content: flex-end; }
+  .card-table td[colspan] { justify-content: center; text-align: center !important; }
+  .card-table td:empty { display: none; }
+}
+
+/* Printable reports */
+.report-doc table { border-collapse: collapse; }
+.report-doc th, .report-doc td { border: 1px solid #cbd5e1; }
+.sig-rule { border-top: 2px solid #0f172a; }
+
+@media (min-width: 1024px) {
+  .sidebar-collapsed #app-sidebar { width: 4.75rem; }
+  .sidebar-collapsed #app-sidebar .sidebar-heading, .sidebar-collapsed #app-sidebar .sidebar-label { display: none; }
+  .sidebar-collapsed #app-sidebar a { justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body { background: #fff !important; }
+  .no-print, .page-head p { display: none !important; }
+  .page-head { background: none !important; padding: 0 !important; }
+  .page-head h1 { color: #000 !important; }
+  main, .flex-1.flex { display: block !important; padding: 0 !important; background: #fff !important; }
+}
+
+/* Finger-sized controls on phones; 16px text stops iPhones from zooming into a box. */
+@media (max-width: 640px) {
+  main button, main select, main input:not([type="checkbox"]):not([type="radio"]), main a.inline-flex.border, main a.rounded-full { min-height: 44px; }
+  main a.rounded-full { display: inline-flex; align-items: center; }
+  main input:not([type="checkbox"]):not([type="radio"]), main select, main textarea { font-size: 16px; }
+}

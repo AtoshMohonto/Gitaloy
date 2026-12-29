@@ -76,75 +76,74 @@ require_once __DIR__ . '/../../includes/header.php';
 ?>
 <div class="flex-1 flex bg-emerald-50/40">
     <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
+    <main class="min-w-0 flex-1 p-4 sm:p-6 lg:p-10">
         <div class="max-w-5xl mx-auto space-y-6">
-            <a href="<?= appBaseUrl() ?>/modules/learning/manage.php" class="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:text-emerald-900"><i data-lucide="arrow-left" class="h-4 w-4"></i>All chapters</a>
+            <a href="<?= appBaseUrl() ?>/modules/learning/manage.php" class="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:text-emerald-900"><i data-lucide="arrow-left" class="h-4 w-4"></i><?= t('All chapters') ?></a>
 
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-                <div class="relative z-10 px-6 py-8 sm:px-8">
-                    <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">Content authoring</p>
-                    <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl"><?= htmlspecialchars($chapter['title']) ?></h1>
-                    <p class="mt-2 text-sm text-emerald-100/80">Level 1 (Concept Explorer) uses the chapter's concept card, edited from the chapter form — no questions needed there.</p>
+            <section>
+                <div>
+                    <h1 class="text-2xl font-extrabold text-slate-900"><?= htmlspecialchars($chapter['title']) ?></h1>
+                    <p class="mt-1 max-w-2xl text-sm text-slate-600"><?= t('Level 1 (Concept Explorer) uses the chapter\'s concept card, edited from the chapter form — no questions needed there.') ?></p>
                 </div>
             </section>
 
-            <?php if ($success !== null): ?><div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars($success) ?></div><?php endif; ?>
-            <?php if ($error !== null): ?><div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars($error) ?></div><?php endif; ?>
+            <?php if ($success !== null): ?><div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars(t($success)) ?></div><?php endif; ?>
+            <?php if ($error !== null): ?><div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars(t($error)) ?></div><?php endif; ?>
 
             <div class="flex flex-wrap gap-2">
                 <?php foreach ($levels as $lv): $n = (int) $lv['level_no']; if ($n === 1) continue; ?>
-                    <a href="<?= appBaseUrl() ?>/modules/learning/manage_questions.php?chapter_id=<?= $chapterId ?>&level=<?= $n ?>" class="rounded-xl border px-4 py-2 text-sm font-bold <?= $n === $levelNo ? 'border-emerald-900 bg-emerald-900 text-white' : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50' ?>">Level <?= $n ?> — <?= htmlspecialchars($lv['name']) ?></a>
+                    <a href="<?= appBaseUrl() ?>/modules/learning/manage_questions.php?chapter_id=<?= $chapterId ?>&level=<?= $n ?>" class="rounded-xl border px-4 py-2 text-sm font-bold <?= $n === $levelNo ? 'border-emerald-900 bg-emerald-900 text-white' : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50' ?>"><?= t('Level') ?> <?= $n ?> — <?= htmlspecialchars($lv['name']) ?></a>
                 <?php endforeach; ?>
             </div>
 
             <?php if ($currentLevel): ?>
             <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
-                <header class="border-b border-emerald-100 px-5 py-4"><h2 class="text-base font-bold text-slate-800"><?= $editQuestion ? 'Edit question' : 'Add question' ?></h2></header>
+                <header class="border-b border-emerald-100 px-5 py-4"><h2 class="text-base font-bold text-slate-800"><?= $editQuestion ? t('Edit question') : t('Add question') ?></h2></header>
                 <form method="post" class="p-5 space-y-4">
                     <?= csrfField() ?>
                     <input type="hidden" name="action" value="save">
                     <input type="hidden" name="id" value="<?= $editQuestion ? (int) $editQuestion['id'] : 0 ?>">
                     <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Question</label>
-                        <textarea name="question_text" rows="2" required class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"><?= htmlspecialchars($editQuestion['question_text'] ?? '') ?></textarea>
+                        <label for="field-1" class="mb-1 block text-xs font-semibold text-slate-500"><?= t('Question') ?></label>
+                        <textarea id="field-1" name="question_text" rows="2" required class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm"><?= htmlspecialchars($editQuestion['question_text'] ?? '') ?></textarea>
                     </div>
                     <div class="grid gap-3 md:grid-cols-2">
                         <?php foreach (['a', 'b', 'c', 'd'] as $opt): ?>
                             <div>
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Option <?= strtoupper($opt) ?></label>
-                                <input type="text" name="option_<?= $opt ?>" value="<?= htmlspecialchars($editQuestion['option_' . $opt] ?? '') ?>" required class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm">
+                                <label for="field-2" class="mb-1 block text-xs font-semibold text-slate-500"><?= t('Option') ?> <?= strtoupper($opt) ?></label>
+                                <input id="field-2" type="text" name="option_<?= $opt ?>" value="<?= htmlspecialchars($editQuestion['option_' . $opt] ?? '') ?>" required class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm">
                             </div>
                         <?php endforeach; ?>
                     </div>
                     <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Correct option</label>
-                        <select name="correct_option" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
+                        <label for="field-3" class="mb-1 block text-xs font-semibold text-slate-500"><?= t('Correct option') ?></label>
+                        <select id="field-3" name="correct_option" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
                             <?php foreach (['a', 'b', 'c', 'd'] as $opt): ?>
-                                <option value="<?= $opt ?>" <?= ($editQuestion['correct_option'] ?? 'a') === $opt ? 'selected' : '' ?>>Option <?= strtoupper($opt) ?></option>
+                                <option value="<?= $opt ?>" <?= ($editQuestion['correct_option'] ?? 'a') === $opt ? 'selected' : '' ?>><?= t('Option') ?> <?= strtoupper($opt) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
                     <div class="flex items-center justify-end gap-2 border-t border-emerald-100 pt-4">
-                        <?php if ($editQuestion): ?><a href="<?= appBaseUrl() ?>/modules/learning/manage_questions.php?chapter_id=<?= $chapterId ?>&level=<?= $levelNo ?>" class="rounded-lg border border-emerald-200 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-emerald-50">Cancel</a><?php endif; ?>
-                        <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"><i data-lucide="save" class="h-4 w-4"></i><?= $editQuestion ? 'Save changes' : 'Add question' ?></button>
+                        <?php if ($editQuestion): ?><a href="<?= appBaseUrl() ?>/modules/learning/manage_questions.php?chapter_id=<?= $chapterId ?>&level=<?= $levelNo ?>" class="rounded-lg border border-emerald-200 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-emerald-50"><?= t('Cancel') ?></a><?php endif; ?>
+                        <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"><i data-lucide="save" class="h-4 w-4"></i><?= $editQuestion ? t('Save changes') : t('Add question') ?></button>
                     </div>
                 </form>
             </section>
 
             <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
-                <header class="border-b border-emerald-100 px-5 py-4"><h2 class="text-base font-bold text-slate-800">Questions (<?= count($questions) ?>)</h2></header>
+                <header class="border-b border-emerald-100 px-5 py-4"><h2 class="text-base font-bold text-slate-800"><?= t('Questions') ?> (<?= count($questions) ?>)</h2></header>
                 <div class="divide-y divide-emerald-50">
                     <?php foreach ($questions as $q): ?>
                         <div class="flex flex-wrap items-center gap-3 p-4">
                             <div class="min-w-0 flex-1">
                                 <p class="text-sm font-semibold text-slate-900"><?= htmlspecialchars($q['question_text']) ?></p>
-                                <p class="text-xs text-slate-500">Correct: Option <?= strtoupper($q['correct_option']) ?> — <?= htmlspecialchars($q['option_' . $q['correct_option']]) ?></p>
+                                <p class="text-xs text-slate-500"><?= t('Correct: Option') ?> <?= strtoupper($q['correct_option']) ?> — <?= htmlspecialchars($q['option_' . $q['correct_option']]) ?></p>
                             </div>
-                            <a href="<?= appBaseUrl() ?>/modules/learning/manage_questions.php?chapter_id=<?= $chapterId ?>&level=<?= $levelNo ?>&edit=<?= (int) $q['id'] ?>" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50">Edit</a>
-                            <form method="post" class="inline" onsubmit="return confirm('Delete this question?');"><?= csrfField() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int) $q['id'] ?>"><button class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50">Delete</button></form>
+                            <a href="<?= appBaseUrl() ?>/modules/learning/manage_questions.php?chapter_id=<?= $chapterId ?>&level=<?= $levelNo ?>&edit=<?= (int) $q['id'] ?>" class="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"><?= t('Edit') ?></a>
+                            <form method="post" class="inline" onsubmit="return confirm(<?= tj('Delete this question?') ?>);"><?= csrfField() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int) $q['id'] ?>"><button class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50"><?= t('Delete') ?></button></form>
                         </div>
                     <?php endforeach; ?>
-                    <?php if (empty($questions)): ?><p class="p-5 text-sm text-slate-500">No questions yet for this level.</p><?php endif; ?>
+                    <?php if (empty($questions)): ?><p class="p-5 text-sm text-slate-500"><?= t('No questions yet for this level.') ?></p><?php endif; ?>
                 </div>
             </section>
             <?php endif; ?>

@@ -1,94 +1,90 @@
-# Gitaloy — Village Education Program
+# Gitaloy (গীতালয়)
 
-A PHP/MySQL management system for a village-based free education program in Bangladesh.
-Students from villages gather at local study centers (Mondir, madrasa, school halls) for
-weekly Friday sessions. This app tracks everything in one place: students, attendance,
-fees, syllabus, tasks, progress, and materials distribution.
+A PHP and MySQL app for running Gita schools in Bangladesh: schools, organizations, teachers,
+students, Friday attendance, Gita verses known by heart, syllabus, income and spending, donors,
+instruments, inspections, messages and reports. The pages are in
+Bangla first, with English one tap away.
 
-## Features
+## Who can do what
 
-- **Role-based access** — Admin, Divisional Manager, District Manager, Accountant, Teacher, Student
-- **Geography hierarchy** — Division → District → Upazila → Village, which scopes every zone filter
-- **Study centers** — Mosques, madrasas, schools, and community halls
-- **Students** — registration with auto-generated student IDs, guardian contact, documents, quick search
-- **Attendance & sessions** — Friday/weekly sessions with per-student Present/Absent + instant fee capture
-- **Fees & expenses** — per-head fees (Friday or monthly), payments, receipts, and center expenses
-- **Syllabus & tasks** — per class/subject/year syllabuses, task assignments, and marks
-- **Progress** — combined attendance + performance views per student
-- **Distribution** — zone-wise plans for books, notebooks, pens, bags; per-student records
-- **Reports** — printable attendance sheets, report cards, fee receipts, distribution reports
-- **Student portal** — students log in with their student ID to see their own progress
-- **Landing page** — a public, charity-style home page at `index.php`: hero, stats/counters, about, weekly programs, programs/causes, system features, gallery, latest updates, roles, testimonials, support/donate, contact & socials — all admin-controlled and only rendered when they have content
-- **My Account** — any user can update their profile and change their password
-- **Site Settings** — admin-configurable app name, tagline, and contact details
-- **Frontend content** — admin controls every section of the landing page (hero, about, notice, weekly programs, support/donate, contact & social links) plus the login screen text and dashboard announcements
-- **Content Blocks** — a generic repeatable-item manager (`modules/content/blocks.php`) for stats, program/cause cards, gallery photos, update posts, and testimonials. Admin can add, edit, reorder, hide, or delete any number of items per section without touching code.
-- **Modern UI** — Tailwind CSS + Lucide icons with an emerald theme (matching the `sms-dashboard` style)
+| Role | Sees | Main work |
+|---|---|---|
+| Admin | Everything | Setup, organizations, accounts, home page, map |
+| Organization Head | Own organization's schools | Schools, teachers, fees, reports |
+| Divisional / District Manager | Own area | Supervision and reports |
+| Field Inspector | Own organization or area | Visits schools and writes reports |
+| Accountant | Own organization or area | Fees, expenses, fund |
+| Teacher | Own school, with or without an organization | Students, attendance, verses, syllabus, money of the school |
+| Student | Own record | Progress, marks, step-by-step lessons |
 
-## Requirements
+The admin can change what each role may do under **Roles & permissions**.
 
-- XAMPP (or any Apache + PHP 8.0+ + MySQL/MariaDB stack)
-- No Composer dependencies — pure PHP with Tailwind CSS and Lucide icons via CDN
-
-## Installation
-
-1. Copy this folder into your web root (e.g. `C:\xampp\htdocs\Gitaloy`).
-2. Make sure Apache and MySQL are running in the XAMPP control panel.
-3. Open `http://localhost/Gitaloy/`.
-4. The first page load creates the `gitaloy` database automatically from `database_schema.sql`.
-
-The database and tables are created automatically. Default admin account:
-
-- **Admin** — `admin@gitaloy.com` / `admin123`
-
-> Change the admin password after first login. Other passwords default to `gitaloy123`
-> (shown when creating accounts).
-
-## Setup checklist
-
-1. Log in as admin.
-2. **Admin panel → Geography** — add divisions, districts, upazilas, villages.
-3. **Admin panel → Centers** — add study centers and link each to a village.
-4. **Admin panel → Classes / Subjects / Years** — ensure the academic structure exists.
-5. **Admin panel → Fee heads / Items** — set up fee categories and distribution items.
-6. **Admin panel → Users** — create divisional managers, district managers, accountants, teachers.
-7. **Students** — register students at their centers.
-8. **Attendance** — create a session, mark attendance, collect Friday fees in the same step.
-9. **Distribution** — create a plan per zone, assign items to students.
-
-## Default passwords
-
-- Admin: `admin123`
-- All created staff accounts: `gitaloy123`
-- Student login: username = student ID (e.g. `GIT-00001`), password `gitaloy123`
-
-## Database
-
-- `database_schema.sql` — full schema (auto-applied on every connection, idempotent)
-- `config/database.php` — connection settings (overridable with `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`)
-
-## Layout
+## Folders
 
 ```
-Gitaloy/
-├── index.php                      # Public landing page (features, roles, sign-in)
-├── database_schema.sql
-├── config/database.php
-├── includes/                      # auth, helpers, layout (header/sidebar/footer)
-├── admin/                         # admin panel (geography, centers, users, setup)
-└── modules/
-    ├── auth/                      # login
-    ├── dashboard/                 # role-aware home
-    ├── students/                  # CRUD, search API, profile, progress
-    ├── attendance/                # sessions + marking
-    ├── fees/                      # fees + expenses + receipts
-    ├── syllabus/                  # syllabus records
-    ├── tasks/                     # tasks + marks
-    ├── progress/                  # aggregate views
-    ├── distribution/              # plans + per-student distribution
-    ├── reports/                   # printable documents
-    ├── users/                     # account management
-    ├── settings/                  # site settings (admin)
-    ├── content/                   # frontend content (admin) + content blocks manager (blocks.php)
-    └── account/                   # my account (profile + password)
+index.php, privacy.php, terms.php   public pages
+robots.php, sitemap.php, llms.php   for search engines and AI search
+admin/          setup: map, geography, lists, years, activity log
+modules/        one folder per feature; *_db.php files hold its database code
+includes/       shared code: sign-in, permissions, layout, translations, database upgrades
+config/         database connection
+lang/bn.php     Bangla text for every t('English text') in the pages
+data/           divisions, districts, upazilas and the map outline
+assets/         CSS, JavaScript, fonts, images
+uploads/        photos and documents people add (scripts cannot run here)
+tools/          source of assets/css/app.css
 ```
+
+## Run it on your computer
+
+Needs PHP 8.1 or newer with `pdo_mysql`, `mbstring`, `fileinfo`, `zlib` and `simplexml`, and MySQL or MariaDB.
+Start Apache and MySQL in XAMPP and open the folder in the browser. The database `gitaloy` is
+created on the first visit.
+
+First sign-in: `admin@gitaloy.com` / `admin123`. The app asks for a new password straight away.
+
+## Put it on Hostinger
+
+1. In hPanel, create the subdomain and turn on its SSL certificate.
+2. Under **Databases**, create a MySQL database and user. Note the name, user and password.
+3. Set the PHP version to 8.2 or newer.
+4. Upload everything except `.git` into the subdomain's folder. Include the hidden file `.htaccess`.
+5. Copy `config/config.sample.php` to `config/config.local.php` and fill in the database details.
+6. Open the site. The tables, divisions, districts and upazilas are created on the first visit.
+7. Sign in at once with the first password above and choose your own. Until then anyone could use it.
+8. Turn on Hostinger's daily backup, or export the database every week.
+9. Add the site to Google Search Console and submit `/sitemap.xml`.
+
+**Moving the data from another computer:** on the old site open **Backup** and download the file. On the new
+site sign in as admin, open **Backup** and restore it. If the file is larger than the upload limit, put it in
+the folder `data/` as `backup.zip` with the File Manager; the page then offers to use it. A restore replaces
+everything, also the accounts and passwords.
+
+To update later, upload the new files but keep `config/config.local.php` and `uploads/`.
+Database changes run by themselves on the next visit. Take a backup first.
+
+## First steps after signing in
+
+1. **Site settings**: name, WhatsApp number, social media links, admission fee.
+2. **Organizations**: add each organization, if there are any.
+3. **Gita schools**: add each school with its upazila, village and para.
+4. **User accounts**: create the organization heads, inspectors and teachers. The password is shown once.
+   People who apply themselves appear on the dashboard; **Approve** also opens their school or organization.
+5. The teacher adds students and takes attendance from a phone.
+
+## Good to know
+
+- **Download the app** in the menu installs the site on a phone or computer. It needs HTTPS (or localhost).
+- **Attendance without internet** works after the teacher has opened the site once on that phone while online.
+  Saved classes are sent when the site is opened again with internet. This also needs HTTPS.
+- **Rules and options** (teacher's menu): the teacher writes the rules of the school and switches off what it does not do,
+  such as pranami, rice, prasad, tests, weekly results or fees. Everything is on at first.
+- **Messages** are text only and are deleted after one month. They are not part of backups. People of one
+  organization write to each other; the admin can connect others with a group.
+- **News to guardians** opens WhatsApp or SMS on the phone with the text ready; the teacher presses send.
+
+## Changing the design or text
+
+- Bangla text: `lang/bn.php`. Keep every `%s`.
+- After using new Tailwind classes, rebuild the CSS with Tailwind 3.4:
+  `npx tailwindcss@3.4.17 -c tools/tailwind.config.js -i tools/app.css -o assets/css/app.css --minify`

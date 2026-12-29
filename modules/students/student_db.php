@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/../../includes/helpers.php';
 
-function getStudents(array $filters = [], string $columns = null): array
+function getStudents(array $filters = [], ?string $columns = null, int $limit = 0, int $offset = 0): array
 {
     $pdo = getDbConnection();
     $scope = getStudentScopeFilter();
@@ -49,12 +49,19 @@ function getStudents(array $filters = [], string $columns = null): array
         $sql .= ' AND s.class_id = ?';
         $params[] = (int) $filters['class_id'];
     }
+    if (!empty($filters['para'])) {
+        $sql .= ' AND s.para = ?';
+        $params[] = $filters['para'];
+    }
     if (!empty($filters['status'])) {
         $sql .= ' AND s.status = ?';
         $params[] = $filters['status'];
     }
 
-    $sql .= ' ORDER BY s.student_id ASC';
+    $sql .= ' ORDER BY s.id ASC';
+    if ($limit > 0) {
+        $sql .= ' LIMIT ' . $limit . ' OFFSET ' . max(0, $offset);
+    }
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
@@ -64,7 +71,8 @@ function getStudents(array $filters = [], string $columns = null): array
 function getStudentById(int $id): ?array
 {
     $pdo = getDbConnection();
-    $scope = getStudentScopeFilter();
+    // Students may open their own record and nobody else's.
+    $scope = isStudent() ? 's.user_id = ' . (int) ($_SESSION['user_id'] ?? 0) : getStudentScopeFilter();
     $joins = getStudentScopeJoins();
     $stmt = $pdo->prepare("SELECT s.*, c.name AS center_name, cl.name AS class_name,
                                   v.name AS village_name, up.name AS upazila_name,
@@ -84,7 +92,11 @@ function getStudentById(int $id): ?array
 function getStudentByUserId(int $userId): ?array
 {
     $pdo = getDbConnection();
-    $stmt = $pdo->prepare('SELECT * FROM students WHERE user_id = ? LIMIT 1');
+    $stmt = $pdo->prepare('SELECT s.*, c.name AS center_name, cl.name AS class_name
+         FROM students s
+         LEFT JOIN centers c ON c.id = s.center_id
+         LEFT JOIN classes cl ON cl.id = s.class_id
+         WHERE s.user_id = ? LIMIT 1');
     $stmt->execute([$userId]);
     $row = $stmt->fetch();
     return $row === false ? null : $row;
@@ -93,12 +105,8 @@ function getStudentByUserId(int $userId): ?array
 function nextStudentId(): string
 {
     $pdo = getDbConnection();
-    $stmt = $pdo->query('SELECT student_id FROM students ORDER BY id DESC LIMIT 1');
-    $last = $stmt->fetchColumn();
-    if ($last && preg_match('/(\d+)$/', $last, $m)) {
-        return 'GIT-' . str_pad((int) $m[1] + 1, 5, '0', STR_PAD_LEFT);
-    }
-    return 'GIT-00001';
+    $last = (int) $pdo->query("SELECT MAX(CAST(SUBSTRING(student_id, 5) AS UNSIGNED)) FROM students WHERE student_id LIKE 'GIT-%'")->fetchColumn();
+    return 'GIT-' . str_pad((string) ($last + 1), 5, '0', STR_PAD_LEFT);
 }
 
 function studentUsernameExists(string $username, ?int $excludeUserId = null): bool
@@ -114,12 +122,50 @@ function studentUsernameExists(string $username, ?int $excludeUserId = null): bo
     return $stmt->fetch() !== false;
 }
 
-function createStudent(array $data): int
+/** Two teachers may save at the same moment; the second one then takes the next free ID. */
+function createStudent(array &$data): int
+{
+    for ($try = 1; ; $try++) {
+        try {
+            return insertStudent($data);
+        } catch (PDOException $e) {
+            if ($try >= 5 || ($e->errorInfo[1] ?? 0) !== 1062) {
+                throw $e;
+            }
+            $data['student_id'] = nextStudentId();
+        }
+    }
+}
+
+/** Finds the village by name in the school's upazila, or adds it there. */
+function villageIdFor(int $centerId, string $name): ?int
+{
+    if ($name === '') {
+        return null;
+    }
+    $pdo = getDbConnection();
+    $stmt = $pdo->prepare('SELECT v.upazila_id FROM centers c JOIN villages v ON v.id = c.village_id WHERE c.id = ?');
+    $stmt->execute([$centerId]);
+    $upazilaId = (int) $stmt->fetchColumn();
+    if ($upazilaId === 0) {
+        return null; // the school has no place yet
+    }
+    $stmt = $pdo->prepare('SELECT id FROM villages WHERE upazila_id = ? AND name = ? LIMIT 1');
+    $stmt->execute([$upazilaId, $name]);
+    $id = (int) $stmt->fetchColumn();
+    if ($id === 0) {
+        $pdo->prepare('INSERT INTO villages (upazila_id, name) VALUES (?, ?)')->execute([$upazilaId, $name]);
+        $id = (int) $pdo->lastInsertId();
+    }
+    return $id;
+}
+
+function insertStudent(array $data): int
 {
     $pdo = getDbConnection();
     $stmt = $pdo->prepare(
-        'INSERT INTO students (student_id, name, guardian_name, guardian_phone, dob, gender, village_id, center_id, class_id, admission_date, status, photo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO students (student_id, name, guardian_name, guardian_phone, dob, gender, village_id, center_id, class_id, admission_date, status, photo, para)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
     $stmt->execute([
         $data['student_id'],
@@ -134,8 +180,46 @@ function createStudent(array $data): int
         $data['admission_date'],
         $data['status'],
         $data['photo'] ?? null,
+        $data['para'] ?? null,
     ]);
     return (int) $pdo->lastInsertId();
+}
+
+const MANY_STUDENTS = 60;
+
+/**
+ * Adds several students who share a school, and maybe a para, village or class.
+ * $rows: [['name' =>, 'guardian_phone' =>], ...]; rows without a name are left out.
+ * Returns [number added, names that were already there].
+ */
+function createManyStudents(array $rows, array $shared): array
+{
+    $pdo = getDbConnection();
+    $same = $pdo->prepare('SELECT 1 FROM students WHERE center_id = ? AND name = ? AND COALESCE(guardian_phone, "") = ? LIMIT 1');
+    $added = 0;
+    $known = [];
+    $pdo->beginTransaction();
+    try {
+        foreach (array_slice($rows, 0, MANY_STUDENTS) as $row) {
+            if ($row['name'] === '') {
+                continue;
+            }
+            $same->execute([$shared['center_id'], $row['name'], $row['guardian_phone']]);
+            if ($same->fetchColumn() !== false) {
+                $known[] = $row['name'];
+                continue;
+            }
+            $student = $shared + ['student_id' => nextStudentId(), 'name' => $row['name'], 'guardian_phone' => $row['guardian_phone'] ?: null,
+                'guardian_name' => null, 'dob' => null, 'gender' => null, 'admission_date' => date('Y-m-d'), 'status' => 'Active'];
+            createStudent($student);
+            $added++;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+    return [$added, $known];
 }
 
 function updateStudent(int $id, array $data): bool
@@ -143,7 +227,7 @@ function updateStudent(int $id, array $data): bool
     $pdo = getDbConnection();
     $stmt = $pdo->prepare(
         'UPDATE students SET name = ?, guardian_name = ?, guardian_phone = ?, dob = ?, gender = ?,
-                village_id = ?, center_id = ?, class_id = ?, admission_date = ?, status = ?, photo = ?
+                village_id = ?, center_id = ?, class_id = ?, admission_date = ?, status = ?, photo = ?, para = ?
          WHERE id = ?'
     );
     return $stmt->execute([
@@ -158,6 +242,7 @@ function updateStudent(int $id, array $data): bool
         $data['admission_date'],
         $data['status'],
         $data['photo'] ?? null,
+        $data['para'] ?? null,
         $id,
     ]);
 }
@@ -167,14 +252,17 @@ function deleteStudent(int $id): bool
     $pdo = getDbConnection();
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('SELECT user_id FROM students WHERE id = ?');
+        $stmt = $pdo->prepare('SELECT user_id, photo FROM students WHERE id = ?');
         $stmt->execute([$id]);
-        $userId = $stmt->fetchColumn();
+        [$userId, $photo] = $stmt->fetch(PDO::FETCH_NUM) ?: [null, null];
+        $files = array_column(getStudentDocuments($id), 'file_path');
+        $files[] = $photo;
         $pdo->prepare('DELETE FROM students WHERE id = ?')->execute([$id]);
         if ($userId) {
             $pdo->prepare('DELETE FROM users WHERE id = ? AND role_id = ' . ROLE_STUDENT)->execute([$userId]);
         }
         $pdo->commit();
+        array_map('removeUpload', $files);
         return true;
     } catch (Throwable $e) {
         $pdo->rollBack();
@@ -182,15 +270,23 @@ function deleteStudent(int $id): bool
     }
 }
 
-function createStudentLogin(int $studentId, string $username, string $plainPassword): int
+function createStudentLogin(int $studentId, string $username, string $plainPassword, string $name): int
 {
     $pdo = getDbConnection();
     $hash = password_hash($plainPassword, PASSWORD_DEFAULT);
-    $stmt = $pdo->prepare('INSERT INTO users (name, username, password, role_id, is_active) VALUES (?, ?, ?, ' . ROLE_STUDENT . ', 1)');
-    $stmt->execute([$username, $username, $hash]);
+    $stmt = $pdo->prepare('INSERT INTO users (name, username, password, role_id, is_active, must_change_password) VALUES (?, ?, ?, ' . ROLE_STUDENT . ', 1, 1)');
+    $stmt->execute([$name, $username, $hash]);
     $userId = (int) $pdo->lastInsertId();
     $pdo->prepare('UPDATE students SET user_id = ? WHERE id = ?')->execute([$userId, $studentId]);
     return $userId;
+}
+
+/** Paras already used in the user's schools, for the suggestion list on forms. */
+function getParas(): array
+{
+    return getDbConnection()->query(
+        "SELECT DISTINCT s.para FROM students s WHERE s.para IS NOT NULL AND s.para <> '' AND " . getStudentScopeFilter('s') . ' ORDER BY s.para LIMIT 300'
+    )->fetchAll(PDO::FETCH_COLUMN);
 }
 
 function getStudentDocuments(int $studentId): array
@@ -208,17 +304,28 @@ function addStudentDocument(int $studentId, string $filePath): bool
     return $stmt->execute([$studentId, $filePath]);
 }
 
+function deleteStudentDocument(int $docId, int $studentId): void
+{
+    $pdo = getDbConnection();
+    $stmt = $pdo->prepare('SELECT file_path FROM student_documents WHERE id = ? AND student_id = ?');
+    $stmt->execute([$docId, $studentId]);
+    $path = $stmt->fetchColumn();
+    if ($path !== false) {
+        $pdo->prepare('DELETE FROM student_documents WHERE id = ?')->execute([$docId]);
+        removeUpload($path);
+    }
+}
+
 function studentStats(): array
 {
     $pdo = getDbConnection();
     $scope = getStudentScopeFilter();
-    $joins = getStudentScopeJoins();
 
     $sql = "SELECT COUNT(*) AS total,
                    COALESCE(SUM(status = 'Active'), 0) AS active,
                    COUNT(DISTINCT s.center_id) AS centers,
                    COUNT(DISTINCT s.class_id) AS classes
-            FROM students s $joins WHERE $scope";
+            FROM students s WHERE $scope";
     return $pdo->query($sql)->fetch() ?: [];
 }
 
@@ -288,264 +395,4 @@ function getStudentFeeSummary(int $studentId, ?int $yearId = null): array
     $row = $stmt->fetch() ?: ['billed' => 0, 'paid' => 0, 'records' => 0];
     $row['due'] = round((float) $row['billed'] - (float) $row['paid'], 2);
     return $row;
-}
-
-/**
- * Returns true when the given center is inside the current user's zone scope.
- */
-function centerInScope(int $centerId): bool
-{
-    $pdo = getDbConnection();
-    $filter = getCenterScopeFilter('c');
-    $joins = getCenterScopeJoins('c');
-    $stmt = $pdo->prepare("SELECT c.id FROM centers c $joins WHERE c.id = ? AND $filter");
-    $stmt->execute([$centerId]);
-    return $stmt->fetch() !== false;
-}
-
-/**
- * Reads an uploaded CSV file into a 2D array of rows.
- */
-function readCsvRows(array $file): array
-{
-    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        throw new RuntimeException('Please choose a CSV file to upload.');
-    }
-    if ((int) ($file['size'] ?? 0) > 2097152) {
-        throw new RuntimeException('CSV file is too large. Maximum size is 2 MB.');
-    }
-    $handle = fopen($file['tmp_name'], 'r');
-    if ($handle === false) {
-        throw new RuntimeException('Could not read the uploaded CSV file.');
-    }
-    $rows = [];
-    while (($row = fgetcsv($handle)) !== false) {
-        $rows[] = $row;
-    }
-    fclose($handle);
-    return $rows;
-}
-
-/**
- * Normalizes a CSV header cell for flexible column matching.
- * Example: "Date of Birth (YYYY-MM-DD)" -> "date_of_birth"
- */
-function normalizeCsvHeader(string $header): string
-{
-    $header = str_replace("\xEF\xBB\xBF", '', $header);
-    $header = strtolower(trim($header));
-    $header = preg_replace('/\([^)]*\)/', '', $header);
-    $header = preg_replace('/[^a-z0-9]+/', '_', $header);
-    return trim($header, '_');
-}
-
-/**
- * Finds the index of a column given acceptable alias names, or null.
- */
-function csvColumnIndex(array $headers, array $aliases): ?int
-{
-    foreach ($aliases as $alias) {
-        $index = array_search($alias, $headers, true);
-        if ($index !== false) {
-            return $index;
-        }
-    }
-    return null;
-}
-
-/**
- * Imports students from parsed CSV rows.
- *
- * $context keys:
- *   - is_teacher: bool
- *   - teacher_center_id: int (teacher's current center id)
- *
- * Returns ['added' => int, 'added_names' => array, 'errors' => array].
- */
-function importStudentsFromCsv(array $rows, array $context = []): array
-{
-    $pdo = getDbConnection();
-    $result = ['added' => 0, 'added_names' => [], 'errors' => []];
-
-    if (count($rows) < 2) {
-        throw new RuntimeException('The CSV must have a header row followed by at least one student row.');
-    }
-    if (count($rows) - 1 > 500) {
-        throw new RuntimeException('Too many rows. A single import is limited to 500 students.');
-    }
-
-    $headers = array_map('normalizeCsvHeader', array_map('strval', $rows[0]));
-    $col = [
-        'name' => csvColumnIndex($headers, ['name', 'student_name', 'studentname']),
-        'guardian_name' => csvColumnIndex($headers, ['guardian_name', 'guardian', 'parent_name', 'parentname', 'father_name']),
-        'guardian_phone' => csvColumnIndex($headers, ['guardian_phone', 'guardianphone', 'phone', 'guardian_mobile', 'mobile']),
-        'dob' => csvColumnIndex($headers, ['dob', 'date_of_birth', 'birth_date', 'birthdate']),
-        'gender' => csvColumnIndex($headers, ['gender', 'sex']),
-        'village' => csvColumnIndex($headers, ['village', 'village_name', 'villagename']),
-        'center' => csvColumnIndex($headers, ['center', 'centre', 'center_name', 'centrename', 'study_center']),
-        'class' => csvColumnIndex($headers, ['class', 'class_name', 'classname', 'grade']),
-        'admission_date' => csvColumnIndex($headers, ['admission_date', 'admissiondate', 'admission']),
-        'status' => csvColumnIndex($headers, ['status']),
-    ];
-
-    if ($col['name'] === null) {
-        throw new RuntimeException('The CSV must contain a "Name" column. Use the demo template to see the expected format.');
-    }
-
-    $isTeacher = (bool) ($context['is_teacher'] ?? false);
-    $teacherCenterId = (int) ($context['teacher_center_id'] ?? 0);
-
-    $villageByName = [];
-    foreach (getVillages() as $village) {
-        $villageByName[strtolower($village['name'])] = (int) $village['id'];
-    }
-    $classByName = [];
-    foreach (getClasses() as $class) {
-        $classByName[strtolower($class['name'])] = (int) $class['id'];
-    }
-    $centerByName = [];
-    foreach (getCenters() as $center) {
-        $centerByName[strtolower($center['name'])] = (int) $center['id'];
-    }
-
-    $teacherCenterName = '';
-    if ($isTeacher && $teacherCenterId > 0) {
-        $stmt = $pdo->prepare('SELECT name FROM centers WHERE id = ?');
-        $stmt->execute([$teacherCenterId]);
-        $teacherCenterName = (string) ($stmt->fetchColumn() ?: '');
-    }
-
-    for ($i = 1, $n = count($rows); $i < $n; $i++) {
-        $row = $rows[$i];
-        $rowNo = $i + 1;
-        $cell = function (string $key) use ($row, $col) {
-            $index = $col[$key];
-            return $index !== null && isset($row[$index]) ? trim((string) $row[$index]) : '';
-        };
-
-        $name = $cell('name');
-        if ($name === '') {
-            $result['errors'][] = "Row $rowNo: Name is required.";
-            continue;
-        }
-
-        $centerId = 0;
-        $centerName = $cell('center');
-        if ($isTeacher) {
-            if ($centerName !== '' && $teacherCenterName !== '' && strtolower($centerName) !== strtolower($teacherCenterName)) {
-                $result['errors'][] = "Row $rowNo: You can only add students to your own center (" . $teacherCenterName . ').';
-                continue;
-            }
-            $centerId = $teacherCenterId;
-        } else {
-            if ($centerName === '') {
-                $result['errors'][] = "Row $rowNo: Center is required.";
-                continue;
-            }
-            $centerKey = strtolower($centerName);
-            if (!isset($centerByName[$centerKey])) {
-                $result['errors'][] = "Row $rowNo: Center '" . $centerName . "' not found.";
-                continue;
-            }
-            $centerId = $centerByName[$centerKey];
-            if (!centerInScope($centerId)) {
-                $result['errors'][] = "Row $rowNo: Center '" . $centerName . "' is outside your area.";
-                continue;
-            }
-        }
-
-        $villageId = null;
-        $villageName = $cell('village');
-        if ($villageName !== '') {
-            $villageKey = strtolower($villageName);
-            if (!isset($villageByName[$villageKey])) {
-                $result['errors'][] = "Row $rowNo: Village '" . $villageName . "' not found.";
-                continue;
-            }
-            $villageId = $villageByName[$villageKey];
-        }
-
-        $classId = null;
-        $className = $cell('class');
-        if ($className !== '') {
-            $classKey = strtolower($className);
-            if (!isset($classByName[$classKey])) {
-                $result['errors'][] = "Row $rowNo: Class '" . $className . "' not found.";
-                continue;
-            }
-            $classId = $classByName[$classKey];
-        }
-
-        $gender = null;
-        $genderRaw = $cell('gender');
-        if ($genderRaw !== '') {
-            $g = strtolower($genderRaw);
-            if ($g === 'male' || $g === 'm') {
-                $gender = 'Male';
-            } elseif ($g === 'female' || $g === 'f') {
-                $gender = 'Female';
-            } else {
-                $result['errors'][] = "Row $rowNo: Gender must be Male or Female.";
-                continue;
-            }
-        }
-
-        $dob = null;
-        $dobRaw = $cell('dob');
-        if ($dobRaw !== '') {
-            if (!isValidDateString($dobRaw)) {
-                $result['errors'][] = "Row $rowNo: Date of birth must be in YYYY-MM-DD format.";
-                continue;
-            }
-            $dob = $dobRaw;
-        }
-
-        $admissionDate = $cell('admission_date') !== '' ? $cell('admission_date') : date('Y-m-d');
-        if (!isValidDateString($admissionDate)) {
-            $result['errors'][] = "Row $rowNo: Admission date must be in YYYY-MM-DD format.";
-            continue;
-        }
-
-        $status = 'Active';
-        $statusRaw = $cell('status');
-        if ($statusRaw !== '') {
-            $s = strtolower($statusRaw);
-            if (in_array($s, ['active', 'a', '1'], true)) {
-                $status = 'Active';
-            } elseif (in_array($s, ['inactive', 'i', '0'], true)) {
-                $status = 'Inactive';
-            } else {
-                $result['errors'][] = "Row $rowNo: Status must be Active or Inactive.";
-                continue;
-            }
-        }
-
-        try {
-            createStudent([
-                'student_id' => nextStudentId(),
-                'name' => $name,
-                'guardian_name' => $cell('guardian_name') !== '' ? $cell('guardian_name') : null,
-                'guardian_phone' => $cell('guardian_phone') !== '' ? $cell('guardian_phone') : null,
-                'dob' => $dob,
-                'gender' => $gender,
-                'village_id' => $villageId,
-                'center_id' => $centerId,
-                'class_id' => $classId,
-                'admission_date' => $admissionDate,
-                'status' => $status,
-            ]);
-            $result['added']++;
-            $result['added_names'][] = $name;
-        } catch (Throwable $e) {
-            $result['errors'][] = "Row $rowNo: Could not save ($name): " . $e->getMessage();
-        }
-    }
-
-    return $result;
-}
-
-function isValidDateString(string $value): bool
-{
-    $date = DateTime::createFromFormat('Y-m-d', $value);
-    return $date !== false && $date->format('Y-m-d') === $value;
 }

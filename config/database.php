@@ -1,119 +1,83 @@
 <?php
-$databaseHost = getenv('DB_HOST') ?: '127.0.0.1';
-$databasePort = getenv('DB_PORT') ?: '3306';
-$databaseName = getenv('DB_NAME') ?: 'gitaloy';
-$databaseUser = getenv('DB_USER') ?: 'root';
-$databasePass = getenv('DB_PASS') ?: '';
+/**
+ * Database connection.
+ *
+ * Do not write passwords here. On the live server copy config.sample.php to
+ * config.local.php and fill it in. Environment variables (DB_HOST, DB_PORT,
+ * DB_NAME, DB_USER, DB_PASS) also work and win over the file.
+ */
+require_once dirname(__DIR__) . '/includes/migrations.php';
+
+date_default_timezone_set('Asia/Dhaka');
+
+function appConfig(string $key, string $default = ''): string
+{
+    static $file = null;
+    if ($file === null) {
+        $path = __DIR__ . '/config.local.php';
+        $file = is_file($path) ? (array) require $path : [];
+    }
+    $env = getenv($key);
+    return $env !== false && $env !== '' ? $env : (string) ($file[$key] ?? $default);
+}
+
+// Visitors never see PHP errors; they go to the server's error log.
+ini_set('display_errors', appConfig('APP_DEBUG') === '1' ? '1' : '0');
+ini_set('log_errors', '1');
 
 function getDbConnection(): PDO
 {
     static $pdo = null;
-
     if ($pdo instanceof PDO) {
         return $pdo;
     }
 
-    global $databaseHost, $databasePort, $databaseName, $databaseUser, $databasePass;
-
-    $dsnCandidates = [
-        "mysql:host={$databaseHost};port={$databasePort};charset=utf8mb4",
+    $host = appConfig('DB_HOST', '127.0.0.1');
+    $port = appConfig('DB_PORT', '3306');
+    $name = appConfig('DB_NAME', 'gitaloy');
+    $user = appConfig('DB_USER', 'root');
+    $pass = appConfig('DB_PASS');
+    $options = [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_TIMEOUT => 5,
     ];
 
-    if ($databaseHost === '127.0.0.1' || $databaseHost === 'localhost') {
-        $dsnCandidates[] = "mysql:host=localhost;port={$databasePort};charset=utf8mb4";
-        $dsnCandidates[] = "mysql:host=127.0.0.1;port={$databasePort};charset=utf8mb4";
-    }
-
-    $lastException = null;
-
-    foreach ($dsnCandidates as $dsn) {
-        try {
-            $pdo = new PDO(
-                $dsn,
-                $databaseUser,
-                $databasePass,
-                [
-                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                ]
-            );
-            break;
-        } catch (PDOException $exception) {
-            $lastException = $exception;
-        }
-    }
-
-    if (!($pdo instanceof PDO)) {
-        throw new RuntimeException('Database connection failed: ' . $lastException->getMessage());
-    }
-
     try {
-        $pdo->exec("CREATE DATABASE IF NOT EXISTS `{$databaseName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-        $pdo->exec("USE `{$databaseName}`");
-
-        $schemaSql = file_get_contents(__DIR__ . '/../database_schema.sql');
-        if ($schemaSql !== false) {
-            $statements = array_filter(array_map('trim', explode(';', $schemaSql)));
-            foreach ($statements as $statement) {
-                if ($statement === '') {
-                    continue;
-                }
-                try {
-                    $pdo->exec($statement);
-                } catch (Throwable $e) {
-                    // Already exists, continue
-                }
+        try {
+            $db = new PDO("mysql:host=$host;port=$port;dbname=$name;charset=utf8mb4", $user, $pass, $options);
+        } catch (PDOException $e) {
+            if ((int) $e->getCode() !== 1049) { // 1049 = this database does not exist yet
+                throw $e;
             }
+            $db = new PDO("mysql:host=$host;port=$port;charset=utf8mb4", $user, $pass, $options);
+            $db->exec('CREATE DATABASE `' . str_replace('`', '', $name) . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+            $db->exec('USE `' . str_replace('`', '', $name) . '`');
         }
-    } catch (PDOException $exception) {
-        throw new RuntimeException('Database connection failed: ' . $exception->getMessage());
+        $db->exec("SET time_zone = '+06:00'");
+        if (installedSchemaVersion($db) < SCHEMA_VERSION) {
+            runMigrations($db);
+        }
+    } catch (Throwable $e) {
+        error_log('Gitaloy database: ' . $e->getMessage());
+        showDatabaseError();
     }
 
-    return $pdo;
+    return $pdo = $db;
 }
 
-function ensureDefaultAdmin(): void
+function showDatabaseError(): never
 {
-    $pdo = getDbConnection();
-
-    $stmt = $pdo->prepare('SELECT COUNT(*) FROM users WHERE role_id = 1');
-    $stmt->execute();
-
-    if ((int) $stmt->fetchColumn() === 0) {
-        $passwordHash = password_hash('admin123', PASSWORD_DEFAULT);
-        $insert = $pdo->prepare('INSERT INTO users (name, username, email, password, role_id) VALUES (?, ?, ?, ?, 1)');
-        $insert->execute(['System Admin', 'admin', 'admin@gitaloy.com', $passwordHash]);
+    if (PHP_SAPI === 'cli') {
+        fwrite(STDERR, "Database not available; see the error log.\n");
+        exit(1);
     }
-}
-
-function ensureSeedData(): void
-{
-    $pdo = getDbConnection();
-
-    $stmt = $pdo->query('SELECT COUNT(*) FROM academic_years');
-    if ((int) $stmt->fetchColumn() === 0) {
-        $pdo->exec("INSERT INTO academic_years (name, start_date, end_date, is_active) VALUES ('2025-2026', '2025-07-01', '2026-06-30', 1)");
-    }
-
-    $stmt = $pdo->query('SELECT COUNT(*) FROM fee_heads');
-    if ((int) $stmt->fetchColumn() === 0) {
-        $pdo->exec("INSERT INTO fee_heads (name) VALUES ('Monthly Fee'), ('Friday Contribution'), ('Study Materials')");
-    }
-
-    $stmt = $pdo->query('SELECT COUNT(*) FROM distribution_items');
-    if ((int) $stmt->fetchColumn() === 0) {
-        $pdo->exec("INSERT INTO distribution_items (name, unit) VALUES ('Notebook', 'piece'), ('Pen', 'piece'), ('Pencil', 'piece'), ('Textbook', 'piece'), ('Bag', 'piece'), ('Uniform', 'set')");
-    }
-
-    $stmt = $pdo->query('SELECT COUNT(*) FROM classes');
-    if ((int) $stmt->fetchColumn() === 0) {
-        $pdo->exec("INSERT INTO classes (name) VALUES ('Class 1'), ('Class 2'), ('Class 3'), ('Class 4'), ('Class 5')");
-    }
-}
-
-try {
-    ensureDefaultAdmin();
-    ensureSeedData();
-} catch (Throwable $exception) {
-    // The app will display a friendly message on the login or dashboard pages if the schema is not ready.
+    http_response_code(503);
+    header('Retry-After: 60');
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!DOCTYPE html><html lang="bn"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gitaloy</title>'
+        . '<body style="font-family:sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;line-height:1.7;color:#064e3b">'
+        . '<h1>ডাটাবেসে সংযোগ হচ্ছে না</h1><p>একটু পরে আবার চেষ্টা করুন। আপনি সাইটের মালিক হলে <b>config/config.local.php</b> ফাইলের ডাটাবেসের তথ্য মিলিয়ে দেখুন।</p>'
+        . '<p>The database is not available. Please try again shortly.</p></body></html>';
+    exit;
 }

@@ -33,11 +33,11 @@ function addVillage(int $upazilaId, string $name): int
     return (int) $pdo->lastInsertId();
 }
 
-function addCenter(string $name, ?int $villageId, ?string $description): int
+function addCenter(string $name, ?int $villageId, ?string $description, ?int $organizationId = null): int
 {
     $pdo = getDbConnection();
-    $stmt = $pdo->prepare('INSERT INTO centers (name, village_id, description) VALUES (?, ?, ?)');
-    $stmt->execute([$name, $villageId, $description]);
+    $stmt = $pdo->prepare('INSERT INTO centers (name, village_id, description, organization_id) VALUES (?, ?, ?, ?)');
+    $stmt->execute([$name, $villageId, $description, $organizationId]);
     return (int) $pdo->lastInsertId();
 }
 
@@ -98,15 +98,31 @@ function addDistributionItem(string $name, ?string $unit): int
     return (int) $pdo->lastInsertId();
 }
 
+/** Deletes one row of a setup list, but never one that other records still use. */
 function deleteRow(string $table, int $id): void
 {
-    $pdo = getDbConnection();
-    $allowed = [
-        'divisions', 'districts', 'upazilas', 'villages', 'centers',
-        'classes', 'subjects', 'academic_years', 'fee_heads', 'distribution_items',
+    $usedBy = [
+        'divisions' => ['districts.division_id'],
+        'districts' => ['upazilas.district_id'],
+        'upazilas' => ['villages.upazila_id'],
+        'villages' => ['centers.village_id', 'students.village_id'],
+        'classes' => ['students.class_id', 'syllabuses.class_id', 'tasks.class_id', 'lc_chapters.class_id'],
+        'subjects' => ['syllabuses.subject_id', 'tasks.subject_id', 'lc_chapters.subject_id'],
+        'academic_years' => ['sessions.year_id', 'fees.year_id', 'expenses.year_id', 'tasks.year_id', 'offerings.year_id', 'syllabuses.year_id', 'distribution_plans.year_id'],
+        'fee_heads' => ['fees.head_id'],
+        'distribution_items' => ['distribution_plans.item_id', 'distributions.item_id'],
     ];
-    if (!in_array($table, $allowed, true)) {
-        throw new RuntimeException('Invalid table.');
+    if (!isset($usedBy[$table])) {
+        throw new RuntimeException('Please check the information and try again.');
     }
-    $pdo->prepare("DELETE FROM `$table` WHERE id = ?")->execute([$id]);
+    $pdo = getDbConnection();
+    foreach ($usedBy[$table] as $reference) {
+        [$otherTable, $column] = explode('.', $reference);
+        $stmt = $pdo->prepare("SELECT 1 FROM $otherTable WHERE $column = ? LIMIT 1");
+        $stmt->execute([$id]);
+        if ($stmt->fetchColumn() !== false) {
+            throw new RuntimeException('Other records still use this, so it cannot be deleted.');
+        }
+    }
+    $pdo->prepare("DELETE FROM $table WHERE id = ?")->execute([$id]);
 }

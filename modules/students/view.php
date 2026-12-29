@@ -3,8 +3,12 @@ require_once __DIR__ . '/../../includes/auth.php';
 require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/student_db.php';
 require_once __DIR__ . '/../updates/updates_db.php';
+require_once __DIR__ . '/../../includes/verses.php';
 
-requireRole(ROLE_ADMIN, ROLE_DIV_MANAGER, ROLE_DIST_MANAGER, ROLE_ACCOUNTANT, ROLE_TEACHER, ROLE_STUDENT);
+requireAuth();
+if (!isStudent()) {
+    requirePermission('students.view');
+}
 
 $pdo = getDbConnection();
 
@@ -28,7 +32,7 @@ if (!$student) {
 $success = null;
 $error = null;
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isStudent()) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && hasPermission('students.manage')) {
     $action = $_POST['action'] ?? '';
     if (!validateCsrf($_POST['csrf_token'] ?? null)) {
         $error = 'Invalid request. Please refresh and try again.';
@@ -42,13 +46,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isStudent()) {
             } elseif ($_FILES['document']['size'] > 5 * 1024 * 1024) {
                 $error = 'Document exceeds 5MB.';
             } else {
-                $dir = __DIR__ . '/../../uploads/students/';
+                $dir = __DIR__ . '/../../uploads/documents/';
                 if (!is_dir($dir)) {
-                    mkdir($dir, 0777, true);
+                    mkdir($dir, 0755, true);
                 }
-                $fileName = uniqid('doc_', true) . '_' . basename($_FILES['document']['name']);
+                $fileName = 'doc_' . bin2hex(random_bytes(12)) . '.' . $ext;
                 if (move_uploaded_file($_FILES['document']['tmp_name'], $dir . $fileName)) {
-                    addStudentDocument($studentId, 'uploads/students/' . $fileName);
+                    addStudentDocument($studentId, 'uploads/documents/' . $fileName);
                     $success = 'Document uploaded.';
                     logActivity('Uploaded a document for student #' . $studentId, 'students');
                 } else {
@@ -59,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isStudent()) {
     }
     if ($action === 'delete_doc') {
         $docId = (int) ($_POST['doc_id'] ?? 0);
-        $pdo->prepare('DELETE FROM student_documents WHERE id = ? AND student_id = ?')->execute([$docId, $studentId]);
+        deleteStudentDocument($docId, $studentId);
         $success = 'Document removed.';
         logActivity('Removed a document for student #' . $studentId, 'students');
     }
@@ -95,29 +99,28 @@ $attendanceHistory = $historyStmt->fetchAll();
 list($village, $upazila, $district, $division) = geoLabels($student);
 $classUpdates = getClassUpdatesForStudent((int) $student['center_id'], !empty($student['class_id']) ? (int) $student['class_id'] : null, 10);
 
+$pageTitle = $student['name'];
 require_once __DIR__ . '/../../includes/header.php';
 ?>
 <div class="flex-1 flex bg-emerald-50/40">
     <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
+    <main class="min-w-0 flex-1 p-4 sm:p-6 lg:p-10">
         <div class="max-w-6xl mx-auto space-y-6">
             <div class="flex flex-wrap items-center justify-between gap-3">
-                <a href="<?= appBaseUrl() ?>/modules/students/index.php" class="rounded-full border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700">← All students</a>
+                <a href="<?= appBaseUrl() ?>/modules/students/index.php" class="rounded-full border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700">← <?= t('All students') ?></a>
                 <?php if (isStaff()): ?>
-                    <a href="<?= appBaseUrl() ?>/modules/reports/report_card.php?id=<?= (int) $student['id'] ?>" class="rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">🖨️ Report card</a>
+                    <a href="<?= appBaseUrl() ?>/modules/reports/report_card.php?id=<?= (int) $student['id'] ?>" class="rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white"><?= t('🖨️ Report card') ?></a>
                 <?php endif; ?>
             </div>
 
             <?php if ($success !== null): ?>
-                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><?= $success ?></div>
+                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><?= htmlspecialchars(t($success)) ?></div>
             <?php endif; ?>
             <?php if ($error !== null): ?>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><?= $error ?></div>
+                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><?= htmlspecialchars(t($error)) ?></div>
             <?php endif; ?>
 
             <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-    <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-    <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
         <div class="relative z-10 flex flex-wrap items-center gap-6 px-6 py-8 sm:px-8">
             <?php if (!empty($student['photo'])): ?>
                 <img src="<?= appBaseUrl() ?>/<?= htmlspecialchars($student['photo']) ?>" alt="<?= htmlspecialchars($student['name']) ?>" class="h-20 w-20 shrink-0 rounded-full object-cover ring-4 ring-white/10">
@@ -126,17 +129,17 @@ require_once __DIR__ . '/../../includes/header.php';
                     <i data-lucide="graduation-cap" class="h-9 w-9 text-emerald-100"></i>
                 </div>
             <?php endif; ?>
-        <div class="min-w-0 flex-1">
-            <p class="text-xs font-bold uppercase tracking-widest text-emerald-300"><?= htmlspecialchars($student['student_id']) ?></p>
+        <div class="min-w-0 flex-1 basis-40">
+            <p class="text-xs font-bold text-emerald-300"><?= htmlspecialchars($student['student_id']) ?></p>
             <h1 class="mt-1 truncate text-2xl font-extrabold text-white sm:text-3xl"><?= htmlspecialchars($student['name']) ?></h1>
             <p class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-emerald-100/80">
-                <span class="inline-flex items-center gap-1.5"><i data-lucide="book-open" class="h-4 w-4 text-emerald-300"></i><?= htmlspecialchars($class = $student['class_name'] ?: 'No class') ?></span>
-                <span class="inline-flex items-center gap-1.5"><i data-lucide="map-pin" class="h-4 w-4 text-emerald-300"></i><?= htmlspecialchars($student['center_name'] ?: 'No center') ?></span>
-                <span class="inline-flex items-center gap-1.5"><i data-lucide="badge-check" class="h-4 w-4 text-emerald-300"></i><?= htmlspecialchars($student['status']) ?></span>
+                <?php if ($student['class_name']): ?><span class="inline-flex items-center gap-1.5"><i data-lucide="book-open" class="h-4 w-4 text-emerald-300"></i><?= htmlspecialchars(t($student['class_name'])) ?></span><?php endif; ?>
+                <span class="inline-flex items-center gap-1.5"><i data-lucide="map-pin" class="h-4 w-4 text-emerald-300"></i><?= htmlspecialchars($student['center_name'] ?: t('No center')) ?></span>
+                <span class="inline-flex items-center gap-1.5"><i data-lucide="badge-check" class="h-4 w-4 text-emerald-300"></i><?= htmlspecialchars(t($student['status'])) ?></span>
             </p>
         </div>
-        <div class="text-right text-sm text-emerald-100/80">
-            <p><?= htmlspecialchars($village ?: 'No village') ?></p>
+        <div class="text-sm text-emerald-100/80 sm:text-right">
+            <p><?= htmlspecialchars($village ?: t('No village')) ?></p>
             <p><?= htmlspecialchars($upazila) ?></p>
             <p><?= htmlspecialchars($district) ?> - <?= htmlspecialchars($division) ?></p>
         </div>
@@ -145,54 +148,67 @@ require_once __DIR__ . '/../../includes/header.php';
 
             <section class="grid gap-4 md:grid-cols-3">
                 <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Attendance (active year)</p>
+                    <p class="text-sm text-slate-500"><?= t('Attendance (active year)') ?></p>
                     <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $attendance['rate'] ?>%</p>
-                    <p class="mt-1 text-xs text-slate-500"><?= $attendance['present'] ?> / <?= $attendance['total'] ?> sessions</p>
+                    <p class="mt-1 text-xs text-slate-500"><?= $attendance['present'] ?> / <?= $attendance['total'] ?> <?= t('sessions') ?></p>
                 </div>
+<?php if (schoolUses('tasks', (int) $student['center_id'])): ?>
                 <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Task performance</p>
+                    <p class="text-sm text-slate-500"><?= t('Task performance') ?></p>
                     <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $marks['pct'] ?>%</p>
-                    <p class="mt-1 text-xs text-slate-500"><?= $marks['obtained'] ?> / <?= $marks['possible'] ?> marks, <?= $marks['completed'] ?>/<?= $marks['tasks'] ?> tasks done</p>
+                    <p class="mt-1 text-xs text-slate-500"><?= $marks['obtained'] ?> / <?= $marks['possible'] ?> <?= t('marks') ?>, <?= $marks['completed'] ?>/<?= $marks['tasks'] ?> <?= t('tasks done') ?></p>
                 </div>
+<?php endif; ?>
+<?php if (schoolUses('fees', (int) $student['center_id'])): ?>
                 <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Fees (active year)</p>
-                    <p class="mt-2 text-3xl font-semibold <?= $fees['due'] > 0 ? 'text-amber-600' : 'text-emerald-600' ?>"><?= number_format($fees['due'], 2) ?> BDT</p>
-                    <p class="mt-1 text-xs text-slate-500">Paid <?= number_format($fees['paid'], 2) ?> of <?= number_format($fees['billed'], 2) ?></p>
+                    <p class="text-sm text-slate-500"><?= t('Fees (active year)') ?></p>
+                    <p class="mt-2 text-3xl font-semibold <?= $fees['due'] > 0 ? 'text-amber-700' : 'text-emerald-700' ?>">৳ <?= money($fees['due']) ?></p>
+                    <p class="mt-1 text-xs text-slate-500"><?= t('Paid %s of %s', money($fees['paid']), money($fees['billed'])) ?></p>
                 </div>
+<?php endif; ?>
             </section>
+
+<?php if (schoolUses('verses', (int) $student['center_id'])): ?>
+            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
+                <?php $versesKnown = versesByChapter($studentId); ?>
+                <div class="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 class="text-xl font-semibold text-slate-900"><?= t('Gita verses') ?></h2><p class="text-sm text-slate-600"><?= t('%s of 700 verses known by heart', num(array_sum($versesKnown))) ?></p></div>
+                    <?php if (hasPermission('verses.manage')): ?><a href="<?= appBaseUrl() ?>/modules/verses/student.php?id=<?= $studentId ?>" class="inline-flex min-h-[44px] items-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white"><?= t('Mark verses') ?></a><?php endif; ?></div>
+                <?php chapterBars($versesKnown, hasPermission('progress.view') ? fn(int $n): string => appBaseUrl() . '/modules/verses/student.php?id=' . $studentId . '&chapter=' . $n : null); ?>
+            </section>
+<?php endif; ?>
 
             <div class="grid gap-6 lg:grid-cols-2">
                 <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <h2 class="text-xl font-semibold text-slate-900">Guardian &amp; profile</h2>
+                    <h2 class="text-xl font-semibold text-slate-900"><?= t('Guardian &amp; profile') ?></h2>
                     <dl class="mt-4 grid grid-cols-2 gap-4 text-sm">
-                        <div><dt class="text-slate-500">Guardian</dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['guardian_name'] ?: '—') ?></dd></div>
-                        <div><dt class="text-slate-500">Phone</dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['guardian_phone'] ?: '—') ?></dd></div>
-                        <div><dt class="text-slate-500">Date of birth</dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['dob'] ?: '—') ?></dd></div>
-                        <div><dt class="text-slate-500">Admission date</dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['admission_date'] ?: '—') ?></dd></div>
-                        <div><dt class="text-slate-500">Gender</dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['gender'] ?: '—') ?></dd></div>
-                        <div><dt class="text-slate-500">Login username</dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['login_username'] ?: '—') ?></dd></div>
+                        <div><dt class="text-slate-500"><?= t('Guardian') ?></dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['guardian_name'] ?: '—') ?></dd></div>
+                        <div><dt class="text-slate-500"><?= t('Phone') ?></dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['guardian_phone'] ?: '—') ?></dd></div>
+                        <div><dt class="text-slate-500"><?= t('Date of birth') ?></dt><dd class="mt-1 font-semibold text-slate-800"><?= dateText($student['dob']) ?></dd></div>
+                        <div><dt class="text-slate-500"><?= t('Admission date') ?></dt><dd class="mt-1 font-semibold text-slate-800"><?= dateText($student['admission_date']) ?></dd></div>
+                        <div><dt class="text-slate-500"><?= t('Gender') ?></dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars(t($student['gender'] ?: '—')) ?></dd></div>
+                        <div><dt class="text-slate-500"><?= t('Login username') ?></dt><dd class="mt-1 font-semibold text-slate-800"><?= htmlspecialchars($student['login_username'] ?: '—') ?></dd></div>
                     </dl>
 
                     <?php if (isStaff()): ?>
-                        <h3 class="mt-6 text-sm font-semibold text-slate-700">Documents</h3>
+                        <h3 class="mt-6 text-sm font-semibold text-slate-700"><?= t('Documents') ?></h3>
                         <form class="mt-2 flex flex-wrap items-center gap-2" method="post" enctype="multipart/form-data" action="<?= appBaseUrl() ?>/modules/students/view.php?id=<?= (int) $studentId ?>">
                             <?= csrfField() ?>
                             <input type="hidden" name="action" value="upload_doc">
-                            <input type="file" name="document" accept=".pdf,.jpg,.jpeg,.png,.webp" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                            <button class="rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Upload</button>
+                            <input aria-label="<?= t('Documents') ?>" type="file" name="document" accept=".pdf,.jpg,.jpeg,.png,.webp" class="w-full min-w-0 rounded-xl border border-emerald-200 px-3 py-2 text-sm sm:w-auto">
+                            <button class="rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white"><?= t('Upload') ?></button>
                         </form>
                         <?php if (empty($documents)): ?>
-                            <p class="mt-3 text-xs text-slate-500">No documents uploaded.</p>
+                            <p class="mt-3 text-xs text-slate-500"><?= t('No documents uploaded.') ?></p>
                         <?php else: ?>
                             <div class="mt-3 flex flex-wrap gap-2">
                                 <?php foreach ($documents as $doc): ?>
                                     <span class="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
-                                        <a href="<?= appBaseUrl() ?>/<?= htmlspecialchars($doc['file_path']) ?>" target="_blank">📎 View</a>
+                                        <a href="<?= appBaseUrl() ?>/modules/students/document.php?id=<?= (int) $doc['id'] ?>" target="_blank" class="inline-flex min-h-[44px] items-center px-1"><?= t('📎 View') ?></a>
                                         <form method="post" action="<?= appBaseUrl() ?>/modules/students/view.php?id=<?= (int) $studentId ?>" class="inline">
                                             <?= csrfField() ?>
                                             <input type="hidden" name="action" value="delete_doc">
                                             <input type="hidden" name="doc_id" value="<?= (int) $doc['id'] ?>">
-                                            <button class="text-red-600">✕</button>
+                                            <button class="px-2 text-red-700" aria-label="<?= t('Delete') ?>">✕</button>
                                         </form>
                                     </span>
                                 <?php endforeach; ?>
@@ -202,9 +218,9 @@ require_once __DIR__ . '/../../includes/header.php';
                 </section>
 
                 <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <h2 class="text-xl font-semibold text-slate-900">Items received</h2>
+                    <h2 class="text-xl font-semibold text-slate-900"><?= t('Items received') ?></h2>
                     <?php if (empty($distributions)): ?>
-                        <p class="mt-4 text-sm text-slate-500">No distribution items received yet.</p>
+                        <p class="mt-4 text-sm text-slate-500"><?= t('No distribution items received yet.') ?></p>
                     <?php else: ?>
                         <div class="mt-4 space-y-3">
                             <?php foreach ($distributions as $dist): ?>
@@ -224,16 +240,16 @@ require_once __DIR__ . '/../../includes/header.php';
             </div>
 
             <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Class updates</h2>
+                <h2 class="text-xl font-semibold text-slate-900"><?= t('Class updates') ?></h2>
                 <?php if (empty($classUpdates)): ?>
-                    <p class="mt-4 text-sm text-slate-500">No class updates yet.</p>
+                    <p class="mt-4 text-sm text-slate-500"><?= t('No class updates yet.') ?></p>
                 <?php else: ?>
                     <div class="mt-4 space-y-3">
                         <?php foreach ($classUpdates as $update): ?>
                             <div class="rounded-2xl border border-emerald-100 bg-emerald-50/40 p-4">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <span class="rounded-full bg-emerald-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white"><?= htmlspecialchars($update['update_type']) ?><?= $update['update_type'] === 'Custom' && !empty($update['custom_label']) ? ': ' . htmlspecialchars($update['custom_label']) : '' ?></span>
-                                    <span class="text-xs text-slate-400"><?= htmlspecialchars(date('M j, Y', strtotime($update['created_at']))) ?> · <?= htmlspecialchars($update['teacher_name'] ?: 'Teacher') ?><?= $update['class_name'] ? ' · ' . htmlspecialchars($update['class_name']) : '' ?></span>
+                                    <span class="rounded-full bg-emerald-900 px-2.5 py-0.5 text-xs font-bold text-white"><?= htmlspecialchars(t($update['update_type'])) ?><?= $update['update_type'] === 'Custom' && !empty($update['custom_label']) ? ': ' . htmlspecialchars($update['custom_label']) : '' ?></span>
+                                    <span class="text-xs text-slate-500"><?= htmlspecialchars(dateText($update['created_at'])) ?> · <?= htmlspecialchars($update['teacher_name'] ?: t('Teacher')) ?><?= $update['class_name'] ? ' · ' . htmlspecialchars(t($update['class_name'])) : '' ?></span>
                                 </div>
                                 <h3 class="mt-2 text-sm font-bold text-slate-900"><?= htmlspecialchars($update['title']) ?></h3>
                                 <?php if (!empty($update['body'])): ?>
@@ -249,28 +265,28 @@ require_once __DIR__ . '/../../includes/header.php';
             </section>
 
             <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Attendance history</h2>
+                <h2 class="text-xl font-semibold text-slate-900"><?= t('Attendance history') ?></h2>
                 <?php if (empty($attendanceHistory)): ?>
-                    <p class="mt-4 text-sm text-slate-500">No attendance recorded yet.</p>
+                    <p class="mt-4 text-sm text-slate-500"><?= t('No attendance recorded yet.') ?></p>
                 <?php else: ?>
                     <div class="mt-4 overflow-x-auto">
                         <table class="w-full text-left text-sm">
                             <thead>
-                                <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                    <th class="px-3 py-3">Date</th>
-                                    <th class="px-3 py-3">Type</th>
-                                    <th class="px-3 py-3">Center</th>
-                                    <th class="px-3 py-3">Status</th>
+                                <tr class="text-xs text-slate-500 border-b border-emerald-100">
+                                    <th class="px-3 py-3"><?= t('Date') ?></th>
+                                    <th class="px-3 py-3"><?= t('Type') ?></th>
+                                    <th class="px-3 py-3"><?= t('Center') ?></th>
+                                    <th class="px-3 py-3"><?= t('Status') ?></th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100">
                                 <?php foreach ($attendanceHistory as $row): ?>
                                     <tr class="bg-white">
-                                        <td class="px-3 py-3 text-slate-700"><?= htmlspecialchars($row['session_date']) ?></td>
-                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($row['type']) ?></td>
+                                        <td class="px-3 py-3 text-slate-700"><?= dateText($row['session_date']) ?></td>
+                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars(t($row['type'])) ?></td>
                                         <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($row['center_name']) ?></td>
                                         <td class="px-3 py-3">
-                                            <span class="rounded-full <?= $row['status'] === 'Present' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700' ?> px-2.5 py-0.5 text-xs font-medium"><?= htmlspecialchars($row['status']) ?></span>
+                                            <span class="rounded-full <?= $row['status'] === 'Present' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700' ?> px-2.5 py-0.5 text-xs font-medium"><?= htmlspecialchars(t($row['status'])) ?></span>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

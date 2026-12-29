@@ -1,233 +1,163 @@
 <?php
+/** One class: who came, what they offered, what was taught. Built for a phone. */
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/ui.php';
 require_once __DIR__ . '/attendance_db.php';
-require_once __DIR__ . '/../fees/fee_db.php';
+require_once __DIR__ . '/../finance/finance_db.php';
+require_once __DIR__ . '/../offerings/offering_db.php';
 
-requirePermission('attendance.manage');
+requirePermission('attendance.view');
+requirePostPermission('attendance.manage');
+$canWrite = hasPermission('attendance.manage');
+$canOffer = $canWrite && hasPermission('offerings.manage');
 
-$pdo = getDbConnection();
 $sessionId = (int) ($_GET['id'] ?? 0);
 $session = getSessionById($sessionId);
-
 if (!$session) {
     header('Location: ' . appBaseUrl() . '/modules/attendance/index.php');
     exit;
 }
+$students = getCenterStudents((int) $session['center_id']);
+$uses = fn(string $option): bool => schoolUses($option, (int) $session['center_id']);
 
-$success = null;
-$error = null;
+[$success, $error] = handlePost(function () use ($session, $sessionId, $students, $canOffer): string {
+    $present = (array) ($_POST['present'] ?? []);
+    $statuses = [];
+    foreach ($students as $student) {
+        $statuses[(int) $student['id']] = isset($present[$student['id']]) ? 'Present' : 'Absent';
+    }
+    saveAttendance($sessionId, $statuses);
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = $_POST['action'] ?? '';
-
-    if ($action === 'save') {
-        $statuses = $_POST['status'] ?? [];
-        $fees = $_POST['fee'] ?? [];
-        $headId = (int) ($_POST['head_id'] ?? 0);
-        $classFilter = trim($_POST['class_filter'] ?? '');
-
-        try {
-            if (!validateCsrf($_POST['csrf_token'] ?? null)) {
-                throw new RuntimeException('Invalid request. Please refresh and try again.');
-            }
-            saveAttendance($sessionId, $statuses);
-
-            $feeHeadId = $headId;
-            if ($feeHeadId <= 0) {
-                $stmt = $pdo->query('SELECT id FROM fee_heads WHERE name LIKE "%Friday%" LIMIT 1');
-                $feeHeadId = (int) $stmt->fetchColumn();
-            }
-            $yearId = (int) $session['year_id'];
-
-            foreach ($fees as $studentId => $amount) {
-                $amount = (float) $amount;
-                if ($amount > 0) {
-                    createFee([
-                        'student_id' => (int) $studentId,
-                        'head_id' => $feeHeadId > 0 ? $feeHeadId : null,
-                        'year_id' => $yearId,
-                        'period_type' => 'Friday',
-                        'session_id' => $sessionId,
-                        'month' => null,
-                        'amount' => $amount,
-                        'paid_amount' => $amount,
-                        'status' => 'Paid',
-                        'due_date' => $session['session_date'],
-                        'paid_at' => date('Y-m-d H:i:s'),
-                    ]);
+    if ($canOffer) {
+        foreach ($students as $student) {
+            $id = (int) $student['id'];
+            foreach (['pranami' => 'Pranami', 'rice' => 'Rice'] as $field => $kind) {
+                $value = $_POST[$field][$id] ?? null; // null: the school does not use this box, so nothing is touched
+                if (is_string($value) && ($value === '' || (is_numeric($value) && $value >= 0 && $value <= 999999))) {
+                    saveClassOffering($session, $id, $kind, round((float) $value, 2));
                 }
             }
-
-            $expenseAmount = (float) ($_POST['expense_amount'] ?? 0);
-            if ($expenseAmount > 0) {
-                createExpense([
-                    'center_id' => (int) $session['center_id'],
-                    'year_id' => $yearId,
-                    'user_id' => (int) $_SESSION['user_id'],
-                    'category' => trim($_POST['expense_category'] ?? 'General'),
-                    'description' => trim($_POST['expense_description'] ?? ''),
-                    'amount' => $expenseAmount,
-                    'expense_date' => $session['session_date'],
-                ]);
-            }
-
-            $success = 'Attendance saved. Fees and expenses recorded.';
-            logActivity('Saved attendance for session on ' . $session['session_date'], 'attendance');
-        } catch (Throwable $e) {
-            $error = 'Could not save: ' . $e->getMessage();
         }
     }
-}
+    getDbConnection()->prepare('UPDATE sessions SET notes = ? WHERE id = ?')->execute([postText('notes', 2000) ?: null, $sessionId]);
 
-$students = getCenterStudents((int) $session['center_id']);
-$attendance = getAttendanceForSession($sessionId);
-$feeHeads = getFeeHeads();
-$existingFees = getFees(['session_id' => $sessionId]);
-$existingFeesMap = [];
-foreach ($existingFees as $fee) {
-    $existingFeesMap[(int) $fee['student_id']] = $fee;
-}
-
-$centerFilter = getCenterScopeFilter();
-$centerJoins = getCenterScopeJoins();
-$stmt = $pdo->query("SELECT c.id, c.name FROM centers c $centerJoins WHERE $centerFilter ORDER BY c.name");
-$centers = $stmt->fetchAll();
-
-$yearId = (int) $session['year_id'];
-
-require_once __DIR__ . '/../../includes/header.php';
-?>
-<div class="flex-1 flex bg-emerald-50/40">
-    <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
-        <div class="max-w-6xl mx-auto space-y-6">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-                <a href="<?= appBaseUrl() ?>/modules/attendance/index.php" class="rounded-full border border-emerald-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700">← Sessions</a>
-                <div class="flex gap-2">
-                    <a href="<?= appBaseUrl() ?>/modules/reports/attendance_sheet.php?session_id=<?= $sessionId ?>" class="rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">🖨️ Attendance sheet</a>
-                </div>
-            </div>
-
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-    <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-    <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-    <div class="relative z-10 px-6 py-8 sm:px-8">
-        <p class="text-xs font-bold uppercase tracking-widest text-emerald-300"><?= htmlspecialchars($session['type']) ?> session</p>
-        <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl"><?= htmlspecialchars($session['session_date']) ?> — <?= htmlspecialchars($session['center_name']) ?></h1>
-        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Mark present/absent and collect per-head fees for the day. Fees saved here become Friday fee records.</p>
-    </div>
-</section>
-
-            <?php if ($success !== null): ?>
-                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><?= $success ?></div>
-            <?php endif; ?>
-            <?php if ($error !== null): ?>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><?= $error ?></div>
-            <?php endif; ?>
-
-            <form method="post" action="<?= appBaseUrl() ?>/modules/attendance/mark.php?id=<?= $sessionId ?>">
-                <?= csrfField() ?>
-                <input type="hidden" name="action" value="save">
-
-                <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <div class="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                            <h2 class="text-xl font-semibold text-slate-900">Student list</h2>
-                            <p class="text-sm text-slate-600"><?= count($students) ?> active students at this center.</p>
-                        </div>
-                        <div class="flex items-center gap-3">
-                            <label class="text-sm font-medium">Fee head</label>
-                            <select name="head_id" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                                <option value="0">Default (Friday Contribution)</option>
-                                <?php foreach ($feeHeads as $head): ?>
-                                    <option value="<?= (int) $head['id'] ?>"><?= htmlspecialchars($head['name']) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="mt-4 grid gap-2 md:grid-cols-2">
-                        <button type="button" onclick="markAll('Present')" class="rounded-full border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-700">Mark all present</button>
-                        <button type="button" onclick="markAll('Absent')" class="rounded-full border border-red-200 bg-red-50 px-4 py-2 text-sm font-semibold text-red-600">Mark all absent</button>
-                    </div>
-
-                    <div class="mt-4 overflow-x-auto">
-                        <table class="w-full min-w-[900px] text-left text-sm">
-                            <thead>
-                                <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                    <th class="px-3 py-3">Student</th>
-                                    <th class="px-3 py-3">Class</th>
-                                    <th class="px-3 py-3">Status</th>
-                                    <th class="px-3 py-3 w-40">Fee collected (BDT)</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-100">
-                                <?php if (empty($students)): ?>
-                                    <tr><td colspan="4" class="px-3 py-10 text-center text-slate-500">No active students at this center.</td></tr>
-                                <?php endif; ?>
-                                <?php foreach ($students as $student): ?>
-                                    <?php
-                                        $status = $attendance[(int) $student['id']] ?? 'Present';
-                                        $existingFee = $existingFeesMap[(int) $student['id']] ?? null;
-                                        $feeValue = $existingFee ? (float) $existingFee['amount'] : '';
-                                    ?>
-                                    <tr class="bg-white" data-status="<?= $status ?>">
-                                        <td class="px-3 py-3">
-                                            <p class="font-semibold text-slate-800"><?= htmlspecialchars($student['name']) ?></p>
-                                            <p class="text-xs text-slate-500"><?= htmlspecialchars($student['student_id']) ?></p>
-                                        </td>
-                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($student['class_name'] ?: '—') ?></td>
-                                        <td class="px-3 py-3">
-                                            <select name="status[<?= (int) $student['id'] ?>]" class="status-select rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                                                <option value="Present" <?= $status === 'Present' ? 'selected' : '' ?>>Present</option>
-                                                <option value="Absent" <?= $status === 'Absent' ? 'selected' : '' ?>>Absent</option>
-                                            </select>
-                                        </td>
-                                        <td class="px-3 py-3">
-                                            <input type="number" step="0.01" min="0" name="fee[<?= (int) $student['id'] ?>]" value="<?= htmlspecialchars((string) $feeValue) ?>" placeholder="0.00" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <h2 class="text-xl font-semibold text-slate-900">Day expense (optional)</h2>
-                    <div class="mt-4 grid gap-4 md:grid-cols-4">
-                        <div>
-                            <label class="mb-1 block text-sm font-medium">Amount (BDT)</label>
-                            <input type="number" step="0.01" min="0" name="expense_amount" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                        </div>
-                        <div>
-                            <label class="mb-1 block text-sm font-medium">Category</label>
-                            <select name="expense_category" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                                <option value="General">General</option>
-                                <option value="Transport">Transport</option>
-                                <option value="Materials">Materials</option>
-                                <option value="Snacks">Snacks</option>
-                                <option value="Other">Other</option>
-                            </select>
-                        </div>
-                        <div class="md:col-span-2">
-                            <label class="mb-1 block text-sm font-medium">Description</label>
-                            <input type="text" name="expense_description" class="w-full rounded-xl border border-emerald-200 px-3 py-2" placeholder="What was spent?">
-                        </div>
-                    </div>
-                </section>
-
-                <button class="mt-6 rounded-full bg-emerald-700 px-8 py-3 font-semibold text-white">💾 Save attendance &amp; fees</button>
-            </form>
-        </div>
-    </main>
-</div>
-<script>
-    function markAll(status) {
-        document.querySelectorAll('.status-select').forEach(function (sel) {
-            sel.value = status;
-        });
+    if (isset($_POST['food'])) { // the box is there only when the school gives prasad or food
+        getDbConnection()->prepare('UPDATE sessions SET food = ? WHERE id = ?')->execute([postText('food', 255) ?: null, $sessionId]);
     }
+
+    if (hasPermission('fees.manage')) {
+        $account = ['id' => (int) $session['center_id'], 'isSchool' => true];
+        saveExpenseRows($account, $session['session_date'], postText('save_key', 60), postedExpenseRows());
+    }
+    logActivity('Saved attendance for class on ' . $session['session_date'], 'attendance');
+    return 'Attendance saved.';
+});
+if ($success !== null) {
+    $session = getSessionById($sessionId);
+}
+
+$attendance = getAttendanceForSession($sessionId);
+$offerings = getClassOfferings($sessionId);
+$spentToday = hasPermission('fees.view') ? getAccountExpenses(['id' => (int) $session['center_id'], 'column' => 'center_id'], $session['session_date'], $session['session_date']) : [];
+$byPara = [];
+foreach ($students as $student) {
+    $para = $student['para'] ?: t('Para not written');
+    $byPara[$para] ??= ['total' => 0, 'present' => 0];
+    $byPara[$para]['total']++;
+    $byPara[$para]['present'] += ($attendance[(int) $student['id']] ?? '') === 'Present' ? 1 : 0;
+}
+uasort($byPara, fn($a, $b) => $b['present'] <=> $a['present']);
+$presentCount = array_sum(array_column($byPara, 'present'));
+
+pageStart(dateText($session['session_date']), $session['center_name'] ?? '', t('Tap a name when the child is present. Everyone else is saved as absent.'), 'max-w-4xl');
+alerts($success, $error);
+?>
+<div class="no-print flex flex-wrap gap-2">
+    <a href="<?= appBaseUrl() ?>/modules/attendance/index.php" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="arrow-left" class="h-4 w-4"></i><?= t('Class list') ?></a>
+    <?php if (hasPermission('reports.view')): ?><a href="<?= appBaseUrl() ?>/modules/reports/attendance_sheet.php?session_id=<?= $sessionId ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="printer" class="h-4 w-4"></i><?= t('Print sheet') ?></a><?php endif; ?>
+    <?php if ($attendance && hasPermission('messages.send') && $uses('messages')): ?><a href="<?= appBaseUrl() ?>/modules/messages/index.php?session_id=<?= $sessionId ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="message-circle" class="h-4 w-4"></i><?= t('Tell guardians of absent children') ?></a><?php endif; ?>
+    <?php if (hasPermission('verses.manage') && $uses('verses')): ?><a href="<?= appBaseUrl() ?>/modules/verses/index.php?center_id=<?= (int) $session['center_id'] ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="scroll-text" class="h-4 w-4"></i><?= t('Gita verses') ?></a><?php endif; ?>
+</div>
+
+<?php if ($attendance): ?>
+    <section class="<?= UI_CARD ?>">
+        <h2 class="font-bold text-slate-900"><?= t('Present: %s of %s', num($presentCount), num(count($students))) ?></h2>
+        <ul class="mt-3 flex flex-wrap gap-2 text-sm">
+            <?php foreach ($byPara as $para => $count): ?><li class="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-900"><b><?= e($para) ?></b> <?= num($count['present']) ?>/<?= num($count['total']) ?></li><?php endforeach; ?>
+        </ul>
+    </section>
+<?php endif; ?>
+
+<?php if (!$students): ?>
+    <section class="<?= UI_CARD ?>">
+        <p class="text-sm text-slate-600"><?= t('This school has no active students yet.') ?></p>
+        <?php if (hasPermission('students.manage')): ?><a href="<?= appBaseUrl() ?>/modules/students/index.php?add=1#student-form" class="mt-3 <?= UI_BTN ?>"><?= t('Add student') ?></a><?php endif; ?>
+    </section>
+<?php else: ?>
+<form method="post" id="attendance-form">
+    <?= csrfField() ?>
+    <fieldset <?= $canWrite ? '' : 'disabled' ?> class="space-y-5">
+        <section class="<?= UI_CARD ?>">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-lg font-bold text-slate-900"><?= t('Students') ?></h2>
+                <?php if ($canWrite): ?><div class="flex gap-2"><button type="button" data-mark="1" class="<?= UI_BTN_LIGHT ?>"><?= t('All present') ?></button><button type="button" data-mark="0" class="<?= UI_BTN_LIGHT ?>"><?= t('None present') ?></button></div><?php endif; ?>
+            </div>
+            <ul class="mt-3 divide-y divide-slate-100">
+                <?php foreach ($students as $student): ?>
+                    <?php $id = (int) $student['id']; ?>
+                    <li class="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+                        <label class="attendance-toggle flex min-h-[48px] min-w-0 flex-1 basis-56 cursor-pointer items-center gap-3">
+                            <input type="checkbox" name="present[<?= $id ?>]" value="1" class="peer sr-only" <?= ($attendance[$id] ?? '') === 'Present' ? 'checked' : '' ?>>
+                            <span class="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-slate-300 text-transparent transition peer-checked:border-emerald-700 peer-checked:bg-emerald-700 peer-checked:text-white peer-focus-visible:ring-4 peer-focus-visible:ring-emerald-300"><i data-lucide="check" class="h-5 w-5"></i></span>
+                            <span class="min-w-0"><span class="block truncate font-semibold text-slate-900"><?= e($student['name']) ?></span><span class="block truncate text-xs text-slate-500"><?= e(implode(' · ', array_filter([$student['student_id'], $student['class_name'] ? t($student['class_name']) : '', $student['para']]))) ?></span></span>
+                        </label>
+                        <?php if ($canOffer && ($uses('pranami') || $uses('rice'))): ?>
+                            <span class="flex w-full gap-2 pl-[52px] sm:w-auto sm:pl-0">
+                                <?php if ($uses('pranami')): ?><label class="flex-1 text-xs text-slate-600 sm:w-28"><?= t('Pranami (Tk)') ?><input type="number" name="pranami[<?= $id ?>]" min="0" step="1" inputmode="decimal" value="<?= $offerings[$id]['Pranami'] ?? '' ?>" class="mt-0.5 <?= UI_INPUT ?>"></label><?php endif; ?>
+                                <?php if ($uses('rice')): ?><label class="flex-1 text-xs text-slate-600 sm:w-28"><?= t('Rice (kg)') ?><input type="number" name="rice[<?= $id ?>]" min="0" step="0.01" inputmode="decimal" value="<?= $offerings[$id]['Rice'] ?? '' ?>" class="mt-0.5 <?= UI_INPUT ?>"></label><?php endif; ?>
+                            </span>
+                        <?php endif; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
+
+        <section class="<?= UI_CARD ?>">
+            <label class="block text-sm font-bold text-slate-900"><?= t('What was taught today') ?><textarea name="notes" rows="2" placeholder="<?= t('e.g. Gita chapter 2, verse 47; harmonium practice') ?>" class="mt-2 font-normal <?= UI_INPUT ?>"><?= e($session['notes']) ?></textarea></label>
+            <?php if ($uses('prasad')): ?><label class="mt-4 block text-sm font-bold text-slate-900"><?= t('Prasad or food given today') ?><input name="food" maxlength="255" value="<?= e($session['food']) ?>" placeholder="<?= t('e.g. khichuri, fruit, sweets') ?>" class="mt-2 font-normal <?= UI_INPUT ?>"></label><?php endif; ?>
+            <?php if ($canWrite && hasPermission('fees.manage') && $uses('expenses')): ?>
+                <?php if ($spentToday): ?>
+                    <h3 class="mt-4 text-sm font-bold text-slate-900"><?= t('Spent on this day: ৳ %s', money(array_sum(array_column($spentToday, 'amount')))) ?></h3>
+                    <ul class="mt-1 text-sm text-slate-700"><?php foreach ($spentToday as $row): ?><li class="flex justify-between gap-3 py-1"><span><?= e(t($row['category'])) ?><?= $row['description'] ? ' — ' . e($row['description']) : '' ?></span><b>৳ <?= money($row['amount']) ?></b></li><?php endforeach; ?></ul>
+                <?php endif; ?>
+                <details class="mt-4">
+                    <summary class="cursor-pointer py-2 text-sm font-semibold text-emerald-800"><?= t('Write down what was spent today') ?></summary>
+                    <div class="mt-2"><?php expenseLines(2); ?></div>
+                </details>
+            <?php endif; ?>
+        </section>
+
+        <?php if ($canWrite): ?>
+            <div class="save-bar sticky bottom-20 z-10 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-white p-3 shadow-lg lg:bottom-4">
+                <p class="text-sm font-semibold text-slate-800"><span id="present-count" class="text-lg font-extrabold text-emerald-800"><?= $presentCount ?></span> / <?= count($students) ?> <span><?= t('present') ?></span></p>
+                <button class="<?= UI_BTN ?>"><?= t('Save') ?></button>
+            </div>
+        <?php endif; ?>
+    </fieldset>
+</form>
+<script>
+(function () {
+    var boxes = document.querySelectorAll('#attendance-form input[name^="present"]');
+    var count = document.getElementById('present-count');
+    function update() { if (count) count.textContent = document.querySelectorAll('#attendance-form input[name^="present"]:checked').length; }
+    boxes.forEach(function (box) { box.addEventListener('change', update); });
+    document.querySelectorAll('[data-mark]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            boxes.forEach(function (box) { box.checked = button.getAttribute('data-mark') === '1'; });
+            update();
+        });
+    });
+})();
 </script>
-<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
+<?php endif; ?>
+<?php pageEnd(); ?>

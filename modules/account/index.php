@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../../includes/auth.php';
 require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../chat/chat_db.php';
 
 requireAuth();
 
@@ -16,6 +17,8 @@ if (!$user) {
     exit;
 }
 
+$chatChoice = isTeacher() && currentOrganizationId() === 0; // people in an organization talk only inside it
+$chatOpen = (int) (currentUser()['chat_open'] ?? 0) === 1;
 $success = null;
 $error = null;
 
@@ -27,10 +30,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'profile') {
         $name = trim($_POST['name'] ?? '');
         $email = trim($_POST['email'] ?? '');
+        $emailTaken = $pdo->prepare('SELECT 1 FROM users WHERE id <> ? AND (email = ? OR username = ?)');
+        $emailTaken->execute([$userId, $email, $email]);
         $phone = trim($_POST['phone'] ?? '');
 
         if ($name === '') {
             $error = 'Name is required.';
+        } elseif ($email !== '' && $emailTaken->fetchColumn() !== false) {
+            $error = 'That email is already registered.';
         } else {
             $photo = $user['photo'] ?? null;
             if (isset($_POST['remove_photo'])) {
@@ -58,6 +65,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $user['photo'] = $photo;
             }
         }
+    } elseif ($action === 'chat' && $chatChoice) {
+        $chatOpen = isset($_POST['chat_open']);
+        setChatOpen($chatOpen);
+        $success = 'Saved.';
     } elseif ($action === 'password') {
         $current = $_POST['current_password'] ?? '';
         $newPass = $_POST['new_password'] ?? '';
@@ -71,12 +82,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'All password fields are required.';
         } elseif (!password_verify($current, $hash)) {
             $error = 'Your current password is incorrect.';
-        } elseif (strlen($newPass) < 6) {
-            $error = 'New password must be at least 6 characters.';
+        } elseif (mb_strlen($newPass) < 8) {
+            $error = 'New password must be at least 8 characters.';
+        } elseif ($newPass === $current) {
+            $error = 'Please choose a password you have not used here.';
         } elseif ($newPass !== $confirm) {
             $error = 'New password and confirmation do not match.';
         } else {
-            $stmt = $pdo->prepare('UPDATE users SET password = ? WHERE id = ?');
+            $stmt = $pdo->prepare('UPDATE users SET password = ?, must_change_password = 0 WHERE id = ?');
             $stmt->execute([password_hash($newPass, PASSWORD_DEFAULT), $userId]);
             logActivity('Changed own password', 'account');
             $success = 'Password changed successfully.';
@@ -84,28 +97,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$mustChange = (int) $pdo->query('SELECT must_change_password FROM users WHERE id = ' . $userId)->fetchColumn() === 1;
 $pageTitle = 'My Account';
 require_once __DIR__ . '/../../includes/header.php';
 ?>
 <div class="flex-1 flex bg-emerald-50/40">
     <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
+    <main class="min-w-0 flex-1 p-4 sm:p-6 lg:p-10">
         <div class="max-w-7xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-                <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-                <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-                <div class="relative z-10 px-6 py-8 sm:px-8">
-                    <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">Account</p>
-                    <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">My Account</h1>
-                    <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Review your profile details, update your information, and change your password.</p>
+            <section>
+                <div>
+                    <h1 class="text-2xl font-extrabold text-slate-900"><?= t('My Account') ?></h1>
+                    <p class="mt-1 max-w-2xl text-sm text-slate-600"><?= t('Review your profile details, update your information, and change your password.') ?></p>
                 </div>
             </section>
 
+            <?php if ($mustChange): ?>
+                <div role="alert" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"><?= t('Please set your own password first. The rest opens after that.') ?></div>
+            <?php endif; ?>
             <?php if ($success !== null): ?>
-                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars($success) ?></div>
+                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars(t($success)) ?></div>
             <?php endif; ?>
             <?php if ($error !== null): ?>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars($error) ?></div>
+                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars(t($error)) ?></div>
             <?php endif; ?>
 
             <div class="grid gap-6 lg:grid-cols-3">
@@ -116,25 +130,25 @@ require_once __DIR__ . '/../../includes/header.php';
                                 <img src="<?= appBaseUrl() ?>/<?= htmlspecialchars($user['photo']) ?>" alt="" class="h-14 w-14 shrink-0 rounded-2xl border border-emerald-100 object-cover">
                             <?php else: ?>
                                 <span class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-emerald-100 text-xl font-extrabold text-emerald-700">
-                                    <?= htmlspecialchars(strtoupper(substr($user['name'], 0, 1))) ?>
+                                    <?= htmlspecialchars(initial($user['name'])) ?>
                                 </span>
                             <?php endif; ?>
                             <div class="min-w-0">
                                 <p class="truncate text-base font-bold text-slate-900"><?= htmlspecialchars($user['name']) ?></p>
-                                <p class="text-sm font-semibold text-emerald-600"><?= htmlspecialchars($_SESSION['role_name'] ?? roleName((int) $user['role_id'])) ?></p>
+                                <p class="text-sm font-semibold text-emerald-700"><?= htmlspecialchars(t(roleName((int) $user['role_id']))) ?></p>
                             </div>
                         </div>
                         <dl class="mt-5 space-y-3 text-sm">
                             <div class="flex items-center justify-between gap-2">
-                                <dt class="text-slate-400">Username</dt>
+                                <dt class="text-slate-500"><?= t('Username') ?></dt>
                                 <dd class="font-semibold text-slate-700"><?= htmlspecialchars($user['username'] ?: '—') ?></dd>
                             </div>
                             <div class="flex items-center justify-between gap-2">
-                                <dt class="text-slate-400">Email</dt>
+                                <dt class="text-slate-500"><?= t('Email') ?></dt>
                                 <dd class="font-semibold text-slate-700"><?= htmlspecialchars($user['email'] ?: '—') ?></dd>
                             </div>
                             <div class="flex items-center justify-between gap-2">
-                                <dt class="text-slate-400">Phone</dt>
+                                <dt class="text-slate-500"><?= t('Phone') ?></dt>
                                 <dd class="font-semibold text-slate-700"><?= htmlspecialchars($user['phone'] ?: '—') ?></dd>
                             </div>
                         </dl>
@@ -144,32 +158,33 @@ require_once __DIR__ . '/../../includes/header.php';
                 <div class="lg:col-span-2 space-y-6">
                     <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
                         <header class="flex flex-wrap items-center gap-2 border-b border-emerald-100 px-5 py-4">
-                            <h2 class="text-base font-bold text-slate-800">Profile information</h2>
+                            <h2 class="text-base font-bold text-slate-800"><?= t('Profile information') ?></h2>
                         </header>
                         <form method="post" class="p-5 space-y-4" enctype="multipart/form-data">
                             <?= csrfField() ?>
                             <input type="hidden" name="action" value="profile">
                             <div class="grid gap-4 md:grid-cols-2">
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="name">Full name *</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="name"><?= t('Full name *') ?></label>
                                     <input id="name" name="name" type="text" value="<?= htmlspecialchars($user['name']) ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                                 </div>
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="email">Email</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="email"><?= t('Email') ?></label>
                                     <input id="email" name="email" type="email" value="<?= htmlspecialchars($user['email'] ?? '') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                                 </div>
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="phone">Phone</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="phone"><?= t('Phone') ?></label>
                                     <input id="phone" name="phone" type="text" value="<?= htmlspecialchars($user['phone'] ?? '') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                                 </div>
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="photo">Profile photo (JPG)</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="photo"><?= t('Profile photo (JPG)') ?></label>
                                     <div class="flex flex-wrap items-center gap-3">
                                         <input id="photo" name="photo" type="file" accept="image/jpeg,.jpg,.jpeg" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm text-slate-500">
                                         <?php if (!empty($user['photo'])): ?>
                                             <label class="inline-flex items-center gap-2 text-sm text-slate-600">
                                                 <input type="checkbox" name="remove_photo" value="1" class="rounded border-emerald-300 text-emerald-700 focus:ring-emerald-200">
-                                                Remove photo
+                                                <?= t('Remove photo') ?>
+
                                             </label>
                                         <?php endif; ?>
                                     </div>
@@ -177,37 +192,51 @@ require_once __DIR__ . '/../../includes/header.php';
                             </div>
                             <div class="flex items-center justify-end gap-2 border-t border-emerald-100 pt-4">
                                 <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700">
-                                    <i data-lucide="user-check" class="h-4 w-4"></i>Update profile
+                                    <i data-lucide="user-check" class="h-4 w-4"></i><?= t('Update profile') ?>
+
                                 </button>
                             </div>
                         </form>
                     </section>
 
+                    <?php if ($chatChoice): ?>
+                    <section id="chat" class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
+                        <h2 class="text-base font-bold text-slate-800"><?= t('Messages with others') ?></h2>
+                        <p class="mt-1 text-sm text-slate-600"><?= t('When this is on, other independent teachers who also switched it on can write to you, and the admin can add you to a group. When it is off, only the admin can write to you.') ?></p>
+                        <form method="post" class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                            <?= csrfField() ?><input type="hidden" name="action" value="chat">
+                            <label class="flex min-h-[44px] items-center gap-3 text-sm font-semibold text-slate-800"><input type="checkbox" name="chat_open" value="1" class="h-5 w-5" <?= $chatOpen ? 'checked' : '' ?>> <span><?= t('I want to talk with other teachers') ?></span></label>
+                            <button class="min-h-[44px] rounded-xl bg-emerald-700 px-5 text-sm font-bold text-white hover:bg-emerald-800"><?= t('Save') ?></button>
+                        </form>
+                    </section>
+                    <?php endif; ?>
+
                     <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
                         <header class="flex flex-wrap items-center gap-2 border-b border-emerald-100 px-5 py-4">
-                            <h2 class="text-base font-bold text-slate-800">Change password</h2>
-                            <p class="ml-auto text-xs font-medium text-slate-400">At least 6 characters</p>
+                            <h2 class="text-base font-bold text-slate-800"><?= t('Change password') ?></h2>
+                            <p class="ml-auto text-xs font-medium text-slate-500"><?= t('At least 8 characters') ?></p>
                         </header>
                         <form method="post" class="p-5 space-y-4">
                             <?= csrfField() ?>
                             <input type="hidden" name="action" value="password">
                             <div class="grid gap-4 md:grid-cols-3">
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="current_password">Current password</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="current_password"><?= t('Current password') ?></label>
                                     <input id="current_password" name="current_password" type="password" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                                 </div>
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="new_password">New password</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="new_password"><?= t('New password') ?></label>
                                     <input id="new_password" name="new_password" type="password" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                                 </div>
                                 <div>
-                                    <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="confirm_password">Confirm password</label>
+                                    <label class="mb-1 block text-xs font-semibold text-slate-500" for="confirm_password"><?= t('Confirm password') ?></label>
                                     <input id="confirm_password" name="confirm_password" type="password" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
                                 </div>
                             </div>
                             <div class="flex items-center justify-end gap-2 border-t border-emerald-100 pt-4">
                                 <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700">
-                                    <i data-lucide="lock" class="h-4 w-4"></i>Change password
+                                    <i data-lucide="lock" class="h-4 w-4"></i><?= t('Change password') ?>
+
                                 </button>
                             </div>
                         </form>

@@ -1,95 +1,79 @@
 <?php
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/ui.php';
 
 requirePermission('settings.manage');
 
-$defaults = [
-    'app_name' => 'Gitaloy',
-    'app_tagline' => 'Free education for underprivileged village children',
-    'contact_email' => '',
-    'contact_phone' => '',
-    'footer_text' => 'Gitaloy — Village Student Management System · Free education for underprivileged village children',
+// key => [label, input type, hint]
+$fields = [
+    'Site' => [
+        'app_name' => ['Site name', 'text', appName()],
+        'app_tagline' => ['Short description for Google', 'text', ''],
+    ],
+    'Contact and social media' => [
+        'contact_whatsapp' => ['WhatsApp number of the admin', 'tel', '01XXXXXXXXX'],
+        'contact_phone' => ['Contact phone', 'tel', ''],
+        'contact_email' => ['Contact email', 'email', ''],
+        'contact_address' => ['Address', 'text', ''],
+    ],
+    'Admission' => [
+        'admission_fee' => ['Admission fee for all schools (Tk)', 'number', '0'],
+    ],
+    'Footer' => [
+        'footer_text' => ['Line under the site name', 'text', ''],
+        'copyright_owner' => ['Copyright owner', 'text', tr('সনাতনী সাহিত্য সমাজ', 'Sanatani Sahitto Samaj')],
+        'developer_name' => ['Developer name', 'text', 'SohojWeb'],
+        'developer_url' => ['Developer website', 'url', 'https://sohojweb.com'],
+    ],
 ];
 
-$success = null;
-$error = null;
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!validateCsrf($_POST['csrf_token'] ?? null)) {
-        $error = 'Invalid request. Please refresh and try again.';
-    } else {
-        foreach ($defaults as $key => $default) {
-            saveSetting($key, trim($_POST[$key] ?? $default));
-        }
-        logActivity('Updated site settings', 'settings');
-        $success = 'Site settings saved successfully.';
-    }
+foreach (SOCIAL_LINKS as $name => [$label, , $example]) {
+    $fields['Contact and social media']['social_' . $name] = [$label, 'url', $example];
 }
 
-$settings = getSettings();
+[$success, $error] = handlePost(function () use ($fields): string {
+    if (postText('contact_email') !== '' && !filter_var(postText('contact_email'), FILTER_VALIDATE_EMAIL)) {
+        throw new RuntimeException('Please enter a valid email.');
+    }
+    postAmount('admission_fee');
+    if (postText('contact_whatsapp') !== '' && whatsappUrl(postText('contact_whatsapp')) === '') {
+        throw new RuntimeException('Please write the WhatsApp number like 01712345678, or with + and the country code.');
+    }
+    foreach (['developer_url', ...array_map(fn($name) => 'social_' . $name, array_keys(SOCIAL_LINKS))] as $key) {
+        if (postText($key) !== '' && !preg_match('~^https?://[^\s"<>]+$~i', postText($key, 255))) {
+            throw new RuntimeException('A link must start with https://');
+        }
+    }
+    foreach ($fields as $group) {
+        foreach (array_keys($group) as $key) {
+            saveSetting($key, postText($key, 255));
+        }
+    }
+    logActivity('Updated site settings', 'settings');
+    return 'Settings saved.';
+});
 
-$pageTitle = 'Site Settings';
-require_once __DIR__ . '/../../includes/header.php';
+$hints = [
+    'Admission' => 'A school or organization with its own fee uses that one instead. Write 0 if there is no fee.',
+    'Contact and social media' => 'These appear at the bottom of every page. An empty one is not shown. People who ask for an account can write to the WhatsApp number.',
+    'Site' => 'An empty box uses the text shown in grey.',
+];
+pageStart(t('Site settings'), t('Administration'), t('Name, contact, admission fee and footer of the whole site.'), 'max-w-3xl');
+alerts($success, $error);
 ?>
-<div class="flex-1 flex bg-emerald-50/40">
-    <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
-        <div class="max-w-7xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-                <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-                <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-                <div class="relative z-10 px-6 py-8 sm:px-8">
-                    <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">System administration</p>
-                    <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Site Settings</h1>
-                    <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Configure the program's site-wide preferences used across Gitaloy.</p>
-                </div>
-            </section>
-
-            <?php if ($success !== null): ?>
-                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800"><?= htmlspecialchars($success) ?></div>
-            <?php endif; ?>
-            <?php if ($error !== null): ?>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700"><?= htmlspecialchars($error) ?></div>
-            <?php endif; ?>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white shadow-sm">
-                <header class="flex flex-wrap items-center gap-2 border-b border-emerald-100 px-5 py-4">
-                    <h2 class="text-base font-bold text-slate-800">General</h2>
-                    <p class="ml-auto text-xs font-medium text-slate-400">Shown across the whole system</p>
-                </header>
-                <form method="post" class="p-5 space-y-4">
-                    <?= csrfField() ?>
-                    <div class="grid gap-4 md:grid-cols-2">
-                        <div>
-                            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="app_name">Application name</label>
-                            <input id="app_name" name="app_name" type="text" value="<?= htmlspecialchars($settings['app_name'] ?? $defaults['app_name']) ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
-                        </div>
-                        <div>
-                            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="app_tagline">Tagline</label>
-                            <input id="app_tagline" name="app_tagline" type="text" value="<?= htmlspecialchars($settings['app_tagline'] ?? $defaults['app_tagline']) ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
-                        </div>
-                        <div>
-                            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="contact_email">Contact email</label>
-                            <input id="contact_email" name="contact_email" type="email" value="<?= htmlspecialchars($settings['contact_email'] ?? '') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
-                        </div>
-                        <div>
-                            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="contact_phone">Contact phone</label>
-                            <input id="contact_phone" name="contact_phone" type="text" value="<?= htmlspecialchars($settings['contact_phone'] ?? '') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
-                        </div>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500" for="footer_text">Footer text</label>
-                        <input id="footer_text" name="footer_text" type="text" value="<?= htmlspecialchars($settings['footer_text'] ?? $defaults['footer_text']) ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
-                    </div>
-                    <div class="flex items-center justify-end gap-2 border-t border-emerald-100 pt-4">
-                        <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700">
-                            <i data-lucide="save" class="h-4 w-4"></i>Save settings
-                        </button>
-                    </div>
-                </form>
-            </section>
-        </div>
-    </main>
-</div>
-<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
+<form method="post" class="space-y-5">
+    <?= csrfField() ?>
+    <?php foreach ($fields as $title => $group): ?>
+        <section class="<?= UI_CARD ?>">
+            <h2 class="text-lg font-bold text-slate-900"><?= t($title) ?></h2>
+            <?php if (isset($hints[$title])): ?><p class="mt-1 text-sm text-slate-600"><?= t($hints[$title]) ?></p><?php endif; ?>
+            <div class="mt-4 grid gap-4 sm:grid-cols-2">
+                <?php foreach ($group as $key => [$label, $type, $hint]): ?>
+                    <label class="block text-sm font-medium"><?= t($label) ?><input name="<?= $key ?>" type="<?= $type ?>" <?= $type === 'number' ? 'min="0" step="1" inputmode="decimal"' : 'maxlength="255"' ?> placeholder="<?= e($hint) ?>" value="<?= e($error !== null ? postText($key, 255) : setting($key)) ?>" class="mt-1 <?= UI_INPUT ?>"></label>
+                <?php endforeach; ?>
+            </div>
+        </section>
+    <?php endforeach; ?>
+    <button class="<?= UI_BTN ?>"><?= t('Save settings') ?></button>
+</form>
+<?php pageEnd(); ?>

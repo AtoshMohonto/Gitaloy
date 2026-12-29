@@ -1,214 +1,162 @@
 <?php
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/ui.php';
 require_once __DIR__ . '/../students/student_db.php';
 require_once __DIR__ . '/../updates/updates_db.php';
+require_once __DIR__ . '/../offerings/offering_db.php';
+require_once __DIR__ . '/../fees/fee_db.php';
+require_once __DIR__ . '/../users/user_db.php';
+require_once __DIR__ . '/../../includes/verses.php';
+require_once __DIR__ . '/../chat/chat_db.php';
 
 requireAuth();
-
 $pdo = getDbConnection();
 $user = currentUser();
-$role = (int) ($user['role_id'] ?? 0);
 $yearId = activeYearId();
+$base = appBaseUrl();
+$announcement = setting('announcement');
 
-$stats = [];
+$student = isStudent() ? getStudentByUserId((int) $user['id']) : null;
 if (isStudent()) {
-    $student = getStudentByUserId((int) $user['id']);
-    $sid = $student ? (int) $student['id'] : 0;
-    $attendance = getStudentAttendanceSummary($sid, $yearId);
-    $marks = getStudentMarksSummary($sid, $yearId);
-    $fees = getStudentFeeSummary($sid, $yearId);
-    $stats = [
-        'attendance' => $attendance,
-        'marks' => $marks,
-        'fees' => $fees,
-        'name' => $student['name'] ?? 'Student',
-        'center' => $student['center_name'] ?? '—',
-        'class' => $student['class_name'] ?? '—',
-    ];
-    $updates = $student ? getClassUpdatesForStudent((int) $student['center_id'], !empty($student['class_id']) ? (int) $student['class_id'] : null, 5) : [];
+    $updates = $student ? getClassUpdatesForStudent((int) $student['center_id'], (int) $student['class_id'] ?: null, 5) : [];
+    $intro = t('Here is how your studies are going this year.');
 } else {
-    $scope = getStudentScopeFilter('s');
-    $stats['students'] = (int) $pdo->query(
-        "SELECT COUNT(DISTINCT s.id) FROM students s " . getStudentScopeJoins() . " WHERE $scope"
-    )->fetchColumn();
-    $stats['sessions'] = (int) $pdo->query(
-        'SELECT COUNT(*) FROM sessions ss LEFT JOIN centers c ON c.id = ss.center_id '
-        . getCenterScopeJoins('c') . ' WHERE ' . getCenterScopeFilter('c')
-    )->fetchColumn();
-    $stats['attendance'] = (int) $pdo->query(
-        "SELECT COUNT(*) FROM attendance a JOIN students s ON s.id = a.student_id " . getStudentScopeJoins() . " WHERE $scope AND a.status = 'Present'"
-    )->fetchColumn();
-    $stats['fees'] = (float) $pdo->query(
-        "SELECT COALESCE(SUM(f.paid_amount), 0) FROM fees f JOIN students s ON s.id = f.student_id " . getStudentScopeJoins() . " WHERE $scope"
-    )->fetchColumn();
-
-    $recent = $pdo->query(
-        'SELECT ss.session_date, c.name AS center_name, ss.type,
-                (SELECT COUNT(*) FROM attendance a WHERE a.session_id = ss.id AND a.status = "Present") AS present
-         FROM sessions ss LEFT JOIN centers c ON c.id = ss.center_id '
-        . getCenterScopeJoins('c') . ' WHERE ' . getCenterScopeFilter('c') . ' ORDER BY ss.session_date DESC LIMIT 5'
-    )->fetchAll();
-    $stats['recent'] = $recent;
-    $updates = getClassUpdates(5);
+    $updates = hasPermission('updates.view') ? getClassUpdates(4) : [];
+    $scope = centerScopeSql('c.id');
+    $count = $pdo->query("SELECT COUNT(*) AS schools, SUM(is_active) AS running FROM centers c WHERE $scope")->fetch();
+    $students = (int) $pdo->query("SELECT COUNT(*) FROM students s WHERE s.status = 'Active' AND " . getStudentScopeFilter('s'))->fetchColumn();
+    $recent = $pdo->query("SELECT r.*, COUNT(a.id) AS total, COALESCE(SUM(a.status = 'Present'), 0) AS present
+        FROM (SELECT ss.id, ss.session_date, c.name AS center_name FROM sessions ss JOIN centers c ON c.id = ss.center_id
+              WHERE $scope ORDER BY ss.session_date DESC, ss.id DESC LIMIT 6) r
+        LEFT JOIN attendance a ON a.session_id = r.id
+        GROUP BY r.id, r.session_date, r.center_name ORDER BY r.session_date DESC, r.id DESC")->fetchAll();
+    $intro = isTeacher() ? t('Your Gita school at a glance.') : t('Here is the latest from your schools.');
 }
 
-require_once __DIR__ . '/../../includes/header.php';
+pageStart(t('Hello, %s', $user['name']), t($_SESSION['role_name'] ?? ''), $intro);
 ?>
-<div class="flex-1 flex bg-emerald-50/40">
-    <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
-        <div class="max-w-7xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-    <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-    <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-    <div class="relative z-10 px-6 py-8 sm:px-8">
-        <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">Welcome back</p>
-        <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">
-                                <?php $announcement = getSettings()['announcement'] ?? ''; ?>
-            <?php if ($announcement !== ''): ?>
-                <div class="fade-in flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
-                    <span class="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-700">
-                        <i data-lucide="megaphone" class="h-4 w-4"></i>
-                    </span>
-                    <div>
-                        <p class="text-sm font-bold text-amber-900">Announcement</p>
-                        <p class="mt-0.5 text-sm leading-relaxed text-amber-800"><?= nl2br(htmlspecialchars($announcement)) ?></p>
-                    </div>
-                </div>
-            <?php endif; ?>
-<?php if (isStudent()): ?>
-                        <?= htmlspecialchars($stats['name'] ?? '') ?>'s Dashboard
-                    <?php else: ?>
-                        <?= htmlspecialchars($user['name'] ?? '') ?> — <?= htmlspecialchars($_SESSION['role_name'] ?? '') ?>
-                    <?php endif; ?>
-                </h1>
-        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">
-                    <?= isStudent()
-                        ? 'Here is how your studies are going this year.'
-                        : 'Here is the latest across your zone.' ?>
-                </p>
+<?php if ($announcement !== ''): ?>
+    <div class="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900"><i data-lucide="megaphone" class="mt-0.5 h-5 w-5 shrink-0"></i><p class="whitespace-pre-line text-sm"><?= e($announcement) ?></p></div>
+<?php endif; ?>
+
+<?php if (canChat() && ($unread = chatUnread())): ?>
+    <a href="<?= $base ?>/modules/chat/index.php" class="flex min-h-[56px] items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 font-bold text-emerald-900"><i data-lucide="messages-square" class="h-5 w-5 shrink-0"></i><?= t('%s new messages', num($unread)) ?></a>
+<?php endif; ?>
+<?php if (isStudent() && !$student): ?>
+    <section class="<?= UI_CARD ?>"><p class="text-sm text-slate-700"><?= t('Your account is not linked to a student yet. Please ask your teacher.') ?></p></section>
+<?php elseif ($student): ?>
+    <?php
+    $attendance = getStudentAttendanceSummary((int) $student['id'], $yearId);
+    $marks = getStudentMarksSummary((int) $student['id'], $yearId);
+    $fees = getStudentFeeSummary((int) $student['id'], $yearId);
+    ?>
+    <?php $verses = array_sum(versesByChapter((int) $student['id'])); ?>
+    <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <?php if (schoolUses('verses')) statCard(t('Gita verses'), num($verses), 'scroll-text', t('%s of 700 verses known by heart', num($verses))); ?>
+        <?php statCard(t('Attendance'), num($attendance['rate']) . '%', 'calendar-check', t('%s of %s classes', num($attendance['present']), num($attendance['total']))); ?>
+        <?php if (schoolUses('tasks')) statCard(t('Marks'), num($marks['pct']) . '%', 'star', t('%s of %s marks', num((float) $marks['obtained']), num((float) $marks['possible']))); ?>
+        <?php if (schoolUses('fees')) statCard(t('Fees due'), '৳ ' . money($fees['due']), 'wallet', t('Paid ৳ %s', money($fees['paid']))); ?>
+    </section>
+    <section class="<?= UI_CARD ?>">
+        <p class="text-sm text-slate-600"><?= e(implode(' · ', array_filter([$student['center_name'], t($student['class_name'])]))) ?></p>
+        <div class="mt-3 flex flex-wrap gap-2"><a href="<?= $base ?>/modules/students/progress.php" class="<?= UI_BTN ?>"><?= t('My progress') ?></a><a href="<?= $base ?>/modules/students/view.php" class="<?= UI_BTN_LIGHT ?>"><?= t('My profile') ?></a></div>
+    </section>
+<?php else: ?>
+    <?php if (isTeacher() && empty($user['center_id'])): ?>
+        <section class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><?= t('Your account is not linked to a school yet. Please contact your organization.') ?></section>
+    <?php elseif (isTeacher() && hasPermission('attendance.manage')): ?>
+        <form method="post" action="<?= $base ?>/modules/attendance/index.php" class="<?= UI_CARD ?> flex flex-wrap items-center justify-between gap-3">
+            <?= csrfField() ?><input type="hidden" name="action" value="create"><input type="hidden" name="center_id" value="<?= (int) $user['center_id'] ?>">
+            <input type="hidden" name="type" value="<?= date('N') === '5' ? 'Friday' : 'Weekly' ?>"><input type="hidden" name="session_date" value="<?= date('Y-m-d') ?>">
+            <div><h2 class="text-lg font-bold text-slate-900"><?= t('Class today?') ?></h2><p class="text-sm text-slate-600"><?= dateText(date('Y-m-d')) ?></p></div>
+            <button class="<?= UI_BTN ?> w-full sm:w-auto"><i data-lucide="calendar-check" class="h-5 w-5"></i><?= t('Take attendance') ?></button>
+        </form>
+    <?php endif; ?>
+
+    <div class="flex flex-wrap gap-2">
+        <?php foreach ([
+            [hasPermission('attendance.manage'), 'modules/attendance/offline.php', 'calendar-check', 'Attendance without internet'],
+            [hasPermission('verses.manage') && schoolUses('verses'), 'modules/verses/index.php', 'scroll-text', 'Gita verses'],
+            [hasPermission('donations.view') && (schoolUses('donations') || schoolUses('expenses')), 'modules/finance/index.php', 'landmark', 'Income & spending'],
+            [hasPermission('performance.view'), 'modules/performance/index.php', 'chart-column', 'Performance'],
+        ] as [$show, $path, $icon, $label]): if ($show): ?><a href="<?= $base ?>/<?= $path ?>" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="<?= $icon ?>" class="h-4 w-4"></i><?= t($label) ?></a><?php endif; endforeach; ?>
     </div>
-</section>
 
-            <?php if (isStudent()): ?>
-                <div class="grid gap-4 sm:grid-cols-3">
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm text-center">
-                        <p class="text-3xl">📅</p>
-                        <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $stats['attendance']['rate'] ?>%</p>
-                        <p class="text-sm text-slate-500">Attendance</p>
-                        <p class="text-xs text-slate-400"><?= $stats['attendance']['present'] ?> of <?= $stats['attendance']['total'] ?> sessions</p>
-                    </div>
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm text-center">
-                        <p class="text-3xl">✅</p>
-                        <p class="mt-2 text-3xl font-semibold text-slate-900"><?= $stats['marks']['pct'] ?>%</p>
-                        <p class="text-sm text-slate-500">Performance</p>
-                        <p class="text-xs text-slate-400"><?= $stats['marks']['obtained'] ?> of <?= $stats['marks']['possible'] ?> marks</p>
-                    </div>
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm text-center">
-                        <p class="text-3xl">💰</p>
-                        <p class="mt-2 text-3xl font-semibold <?= $stats['fees']['due'] > 0 ? 'text-amber-600' : 'text-emerald-700' ?>"><?= number_format($stats['fees']['due'], 2) ?> BDT</p>
-                        <p class="text-sm text-slate-500">Fee balance</p>
-                        <p class="text-xs text-slate-400">Paid <?= number_format($stats['fees']['paid'], 2) ?></p>
-                    </div>
-                </div>
-                <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <h2 class="text-xl font-semibold text-slate-900">My details</h2>
-                    <div class="mt-4 grid gap-4 text-sm sm:grid-cols-3">
-                        <div><p class="text-slate-500">Class</p><p class="font-semibold text-slate-800"><?= htmlspecialchars($stats['class']) ?></p></div>
-                        <div><p class="text-slate-500">Center</p><p class="font-semibold text-slate-800"><?= htmlspecialchars($stats['center']) ?></p></div>
-                        <div class="flex items-end">
-                            <a href="<?= appBaseUrl() ?>/modules/students/progress.php" class="rounded-full bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">View my progress →</a>
-                        </div>
-                    </div>
-                </section>
-            <?php else: ?>
-                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                        <p class="text-sm text-slate-500">Students</p>
-                        <p class="mt-2 text-3xl font-semibold text-slate-900"><?= number_format($stats['students']) ?></p>
-                    </div>
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                        <p class="text-sm text-slate-500">Sessions held</p>
-                        <p class="mt-2 text-3xl font-semibold text-slate-900"><?= number_format($stats['sessions']) ?></p>
-                    </div>
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                        <p class="text-sm text-slate-500">Presence records</p>
-                        <p class="mt-2 text-3xl font-semibold text-emerald-600"><?= number_format($stats['attendance']) ?></p>
-                    </div>
-                    <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                        <p class="text-sm text-slate-500">Fees collected</p>
-                        <p class="mt-2 text-3xl font-semibold text-emerald-600"><?= number_format($stats['fees'], 2) ?> BDT</p>
-                    </div>
-                </div>
+    <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <?php
+        if (!isTeacher()) {
+            statCard(t('Gita schools'), num($count['schools']), 'school', t('%s running now', num((int) $count['running'])));
+        }
+        statCard(t('Students'), num($students), 'users');
+        if (hasPermission('progress.view') && schoolUses('verses')) {
+            statCard(t('Verses known'), num((int) $pdo->query('SELECT COUNT(*) FROM student_verses sv JOIN students s ON s.id = sv.student_id WHERE ' . getStudentScopeFilter('s'))->fetchColumn()), 'scroll-text');
+        }
+        if (hasPermission('fees.view') && schoolUses('fees')) {
+            $feeTotals = feeStats($yearId);
+            statCard(t('Fees collected'), '৳ ' . money($feeTotals['collected']), 'wallet', $feeTotals['due'] > 0 ? t('Due ৳ %s', money($feeTotals['due'])) : '');
+        }
+        if (hasPermission('offerings.view') && (schoolUses('pranami') || schoolUses('rice'))) {
+            $gifts = offeringTotals($yearId);
+            statCard(t('Pranami'), '৳ ' . money($gifts['money']), 'hand-coins', $gifts['rice'] > 0 ? t('Rice %s kg', num((float) $gifts['rice'], 1)) : '');
+        }
+        ?>
+    </section>
 
-                <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <h2 class="text-xl font-semibold text-slate-900">Recent sessions</h2>
-                    <div class="mt-4 overflow-x-auto">
-                        <table class="w-full min-w-[500px] text-left text-sm">
-                            <thead>
-                                <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                    <th class="px-3 py-3">Date</th>
-                                    <th class="px-3 py-3">Center</th>
-                                    <th class="px-3 py-3">Type</th>
-                                    <th class="px-3 py-3 text-right">Present</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-100">
-                                <?php foreach ($stats['recent'] as $session): ?>
-                                    <tr class="bg-white">
-                                        <td class="px-3 py-3 text-slate-700"><?= htmlspecialchars($session['session_date']) ?></td>
-                                        <td class="px-3 py-3 font-semibold text-slate-800"><?= htmlspecialchars($session['center_name'] ?: '—') ?></td>
-                                        <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($session['type']) ?></td>
-                                        <td class="px-3 py-3 text-right text-slate-700"><?= (int) $session['present'] ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                                <?php if (empty($stats['recent'])): ?>
-                                    <tr><td colspan="4" class="px-3 py-8 text-center text-slate-500">No sessions in your zone yet.</td></tr>
-                                <?php endif; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                <?php if (isAdmin()): ?>
-                    <section class="rounded-3xl border border-amber-200 bg-amber-50 p-6">
-                        <h2 class="font-semibold text-amber-800">⚙️ First-time setup</h2>
-                        <p class="mt-1 text-sm text-amber-700">
-                            Build your geography in the admin panel, then add centers, classes, subjects, and fee heads
-                            before registering students.
-                        </p>
-                        <a href="<?= appBaseUrl() ?>/admin/index.php" class="mt-3 inline-block rounded-full bg-amber-600 px-5 py-2 text-sm font-semibold text-white">Open admin panel →</a>
-                    </section>
-                <?php endif; ?>
-            <?php endif; ?>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-xl font-semibold text-slate-900">Latest class updates</h2>
-                    <?php if (isStaff()): ?>
-                        <a href="<?= appBaseUrl() ?>/modules/updates/index.php" class="text-sm font-semibold text-emerald-700 hover:underline">View all →</a>
-                    <?php endif; ?>
-                </div>
-                <div class="mt-4 space-y-3">
-                    <?php if (empty($updates)): ?>
-                        <p class="text-sm text-slate-500">No class updates yet.</p>
-                    <?php endif; ?>
-                    <?php foreach ($updates as $update): ?>
-                        <div class="rounded-2xl border border-emerald-100 bg-emerald-50/40 p-4">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="rounded-full bg-emerald-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white"><?= htmlspecialchars($update['update_type']) ?><?= $update['update_type'] === 'Custom' && !empty($update['custom_label']) ? ': ' . htmlspecialchars($update['custom_label']) : '' ?></span>
-                                <span class="text-xs text-slate-400"><?= htmlspecialchars(date('M j', strtotime($update['created_at']))) ?> · <?= htmlspecialchars($update['teacher_name'] ?: 'Staff') ?></span>
-                            </div>
-                            <h3 class="mt-2 text-sm font-bold text-slate-900"><?= htmlspecialchars($update['title']) ?></h3>
-                            <?php if (!empty($update['body'])): ?>
-                                <p class="mt-1 line-clamp-2 whitespace-pre-line text-sm leading-relaxed text-slate-600"><?= htmlspecialchars($update['body']) ?></p>
-                            <?php endif; ?>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
+    <?php if (isAdmin()): ?>
+        <?php
+        $steps = [
+            [t('Add an organization'), 'modules/organizations/index.php', (int) $pdo->query('SELECT COUNT(*) FROM organizations')->fetchColumn() > 0],
+            [t('Add a Gita school'), 'modules/centers/index.php', (int) $count['schools'] > 0],
+            [t('Create an account for the teacher'), 'modules/users/index.php', (int) $pdo->query('SELECT COUNT(*) FROM users WHERE role_id = ' . ROLE_TEACHER)->fetchColumn() > 0],
+            [t('Add students'), 'modules/students/index.php?add=1', $students > 0],
+        ];
+        ?>
+        <?php $requests = pendingRequests(5); require __DIR__ . '/../users/pending_list.php'; ?>
+        <?php if (in_array(false, array_column($steps, 2), true)): ?>
+            <section class="<?= UI_CARD ?>">
+                <h2 class="text-lg font-bold text-slate-900"><?= t('Getting started') ?></h2>
+                <ol class="mt-3 space-y-1">
+                    <?php foreach ($steps as $i => [$label, $path, $done]): ?><li><a href="<?= $base ?>/<?= $path ?>" class="flex min-h-[44px] items-center gap-3 rounded-lg px-2 text-sm font-semibold hover:bg-emerald-50 <?= $done ? 'text-slate-500' : 'text-emerald-900' ?>"><span class="grid h-7 w-7 place-items-center rounded-full <?= $done ? 'bg-emerald-700 text-white' : 'bg-emerald-100' ?>"><?= $done ? '✓' : num($i + 1) ?></span><?= e($label) ?></a></li><?php endforeach; ?>
+                </ol>
             </section>
-        </div>
-    </main>
-</div>
-<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
+        <?php endif; ?>
+        <a href="<?= $base ?>/admin/map.php" class="<?= UI_BTN_LIGHT ?>"><i data-lucide="map" class="h-4 w-4"></i><?= t('Map of Bangladesh') ?></a>
+    <?php endif; ?>
+
+    <div class="grid gap-5 lg:grid-cols-2">
+        <section class="<?= UI_CARD ?>">
+            <h2 class="text-lg font-bold text-slate-900"><?= t('Latest classes') ?></h2>
+            <?php if (!$recent): ?><p class="mt-3 text-sm text-slate-500"><?= t('No class has been held yet.') ?></p><?php endif; ?>
+            <ul class="mt-3 space-y-3">
+                <?php foreach ($recent as $row): ?>
+                    <?php $rate = $row['total'] > 0 ? round($row['present'] / $row['total'] * 100) : 0; ?>
+                    <li><a href="<?= $base ?>/modules/attendance/mark.php?id=<?= (int) $row['id'] ?>" class="block rounded-lg p-1 hover:bg-emerald-50">
+                        <span class="flex justify-between gap-3 text-sm"><span class="min-w-0 truncate"><b><?= dateText($row['session_date']) ?></b><?= isTeacher() ? '' : ' · ' . e($row['center_name']) ?></span><span class="shrink-0 font-semibold"><?= $row['total'] > 0 ? t('%s of %s present', num($row['present']), num($row['total'])) : t('Not marked') ?></span></span>
+                        <span class="mt-1.5 block h-2 rounded bg-slate-100"><span class="block h-2 rounded bg-emerald-600" style="width:<?= $rate ?>%"></span></span>
+                    </a></li>
+                <?php endforeach; ?>
+            </ul>
+        </section>
+        <?php if (hasPermission('inspections.view')): ?>
+            <?php $open = $pdo->query("SELECT i.action_needed, i.visited_on, c.name FROM inspections i JOIN centers c ON c.id = i.center_id WHERE i.status = 'Open' AND $scope ORDER BY i.visited_on LIMIT 5")->fetchAll(); ?>
+            <section class="<?= UI_CARD ?>">
+                <h2 class="text-lg font-bold text-slate-900"><?= t('Work left from inspections') ?></h2>
+                <?php if (!$open): ?><p class="mt-3 text-sm text-slate-500"><?= t('Nothing to fix right now.') ?></p><?php endif; ?>
+                <ul class="mt-3 space-y-3 text-sm"><?php foreach ($open as $row): ?><li><b class="text-slate-900"><?= e($row['name']) ?></b> <span class="text-slate-500"><?= dateText($row['visited_on']) ?></span><br><?= e($row['action_needed']) ?></li><?php endforeach; ?></ul>
+                <a href="<?= $base ?>/modules/inspections/index.php" class="mt-4 <?= UI_BTN_LIGHT ?>"><?= t('All inspections') ?></a>
+            </section>
+        <?php endif; ?>
+    </div>
+<?php endif; ?>
+
+<?php $rulesOf = isTeacher() ? (int) $user['center_id'] : (int) ($student['center_id'] ?? 0); ?>
+<?php if ($rulesOf && ($rules = schoolRules($rulesOf)) !== ''): ?>
+    <section class="<?= UI_CARD ?>"><h2 class="text-lg font-bold text-slate-900"><?= t('Rules of our school') ?></h2><p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700"><?= e($rules) ?></p></section>
+<?php endif; ?>
+<?php if ($updates): ?>
+    <section class="<?= UI_CARD ?>">
+        <h2 class="text-lg font-bold text-slate-900"><?= t('Class updates') ?></h2>
+        <div class="mt-3 space-y-4"><?php foreach ($updates as $update): ?><article><p class="text-xs text-slate-500"><?= dateText($update['created_at']) ?> · <?= e($update['teacher_name'] ?: t('Teacher')) ?></p><h3 class="font-bold text-slate-900"><?= e($update['title']) ?></h3><?php if ($update['body']): ?><p class="line-clamp-3 whitespace-pre-line text-sm text-slate-600"><?= e($update['body']) ?></p><?php endif; ?></article><?php endforeach; ?></div>
+    </section>
+<?php endif; ?>
+<?php pageEnd(); ?>

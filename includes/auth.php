@@ -1,9 +1,24 @@
 <?php
+require_once dirname(__DIR__) . '/config/database.php';
+require_once __DIR__ . '/i18n.php';
+
 if (session_status() === PHP_SESSION_NONE) {
+    session_name('gitaloy');
+    session_set_cookie_params([
+        'path' => '/',
+        'httponly' => true,
+        'samesite' => 'Lax',
+        'secure' => isHttps(),
+    ]);
     session_start();
 }
 
-require_once dirname(__DIR__) . '/config/database.php';
+if (!headers_sent()) {
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+}
+lang(); // stores the language cookie before any output
 
 const ROLE_ADMIN = 1;
 const ROLE_DIV_MANAGER = 2;
@@ -11,8 +26,35 @@ const ROLE_DIST_MANAGER = 3;
 const ROLE_ACCOUNTANT = 4;
 const ROLE_TEACHER = 5;
 const ROLE_STUDENT = 6;
+const ROLE_ORG_HEAD = 7;
+const ROLE_INSPECTOR = 8;
+
+function isHttps(): bool
+{
+    return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+}
+
+/** Full address of the site, e.g. https://gitaloy.example.com */
+function siteUrl(string $path = ''): string
+{
+    $host = preg_replace('/[^A-Za-z0-9.:\-]/', '', $_SERVER['HTTP_HOST'] ?? 'localhost');
+    return (isHttps() ? 'https' : 'http') . '://' . $host . appBaseUrl() . $path;
+}
+
+/** Address of a CSS/JS/image file; changes when the file changes, so browsers can cache it for long. */
+function asset(string $path): string
+{
+    return appBaseUrl() . '/' . $path . '?v=' . (@filemtime(dirname(__DIR__) . '/' . $path) ?: 1);
+}
 
 function appBaseUrl(): string
+{
+    static $base = null;
+    return $base ??= findAppBaseUrl();
+}
+
+function findAppBaseUrl(): string
 {
     $docRoot = str_replace('\\', '/', $_SERVER['DOCUMENT_ROOT'] ?? '');
     $scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '/');
@@ -54,7 +96,25 @@ function validateCsrf(?string $token): bool
 function requireAuth(): void
 {
     if (empty($_SESSION['user_id'])) {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            $_SESSION['after_login'] = $_SERVER['REQUEST_URI'] ?? '';
+        }
         header('Location: ' . appBaseUrl() . '/modules/auth/login.php');
+        exit;
+    }
+
+    // A disabled or changed account takes effect at once, not at the next sign-in.
+    $user = currentUser();
+    if (!$user || (int) $user['is_active'] !== 1) {
+        $_SESSION = [];
+        header('Location: ' . appBaseUrl() . '/modules/auth/login.php');
+        exit;
+    }
+    $_SESSION['role_id'] = (int) $user['role_id'];
+    $_SESSION['name'] = $user['name'];
+
+    if ((int) $user['must_change_password'] === 1 && !str_contains($_SERVER['SCRIPT_NAME'] ?? '', '/modules/account/')) {
+        header('Location: ' . appBaseUrl() . '/modules/account/index.php?must_change=1');
         exit;
     }
 }
@@ -98,6 +158,16 @@ function isStudent(): bool
     return (int) ($_SESSION['role_id'] ?? 0) === ROLE_STUDENT;
 }
 
+function isOrgHead(): bool
+{
+    return (int) ($_SESSION['role_id'] ?? 0) === ROLE_ORG_HEAD;
+}
+
+function isInspector(): bool
+{
+    return (int) ($_SESSION['role_id'] ?? 0) === ROLE_INSPECTOR;
+}
+
 function isManager(): bool
 {
     $role = (int) ($_SESSION['role_id'] ?? 0);
@@ -106,8 +176,9 @@ function isManager(): bool
 
 function isStaff(): bool
 {
+    // Everyone except students, including roles the admin creates.
     $role = (int) ($_SESSION['role_id'] ?? 0);
-    return in_array($role, [ROLE_ADMIN, ROLE_DIV_MANAGER, ROLE_DIST_MANAGER, ROLE_ACCOUNTANT, ROLE_TEACHER], true);
+    return $role > 0 && $role !== ROLE_STUDENT;
 }
 
 function roleName(int $roleId): string
@@ -119,6 +190,8 @@ function roleName(int $roleId): string
         ROLE_ACCOUNTANT => 'Accountant',
         ROLE_TEACHER => 'Teacher',
         ROLE_STUDENT => 'Student',
+        ROLE_ORG_HEAD => 'Organization Head',
+        ROLE_INSPECTOR => 'Field Inspector',
         default => '',
     };
     if ($name !== '') {
@@ -164,6 +237,7 @@ function activeYearId(): int
 function logoutUser(): void
 {
     logActivity('Logged out', 'auth');
+    $_SESSION = [];
     session_destroy();
     header('Location: ' . appBaseUrl() . '/modules/auth/login.php');
     exit;

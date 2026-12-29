@@ -1,80 +1,51 @@
 <?php
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/ui.php';
 
 requirePermission('reports.view');
-
-require_once __DIR__ . '/../students/student_db.php';
-
 $pdo = getDbConnection();
-$sessions = [];
-$stmt = $pdo->query(
-    'SELECT ss.id, ss.session_date, ss.type, c.name AS center_name
-     FROM sessions ss
-     LEFT JOIN centers c ON c.id = ss.center_id
-     ORDER BY ss.session_date DESC LIMIT 20'
-);
-$sessions = $stmt->fetchAll();
+$base = appBaseUrl();
+$sessions = $pdo->query(
+    'SELECT ss.id, ss.session_date, c.name AS center_name FROM sessions ss LEFT JOIN centers c ON c.id = ss.center_id
+     WHERE ' . centerScopeSql('ss.center_id') . ' ORDER BY ss.session_date DESC, ss.id DESC LIMIT 60'
+)->fetchAll();
 
-$students = getStudents([], 's.id, s.student_id, s.name');
-
-require_once __DIR__ . '/../../includes/header.php';
+// A report card is opened by student ID or name, so the page stays small with thousands of students.
+$search = trim((string) ($_GET['student'] ?? ''));
+$found = [];
+if ($search !== '') {
+    $stmt = $pdo->prepare('SELECT s.id, s.student_id, s.name, c.name AS center_name FROM students s LEFT JOIN centers c ON c.id = s.center_id
+        WHERE (s.name LIKE ? OR s.student_id LIKE ?) AND ' . getStudentScopeFilter('s') . ' ORDER BY s.name LIMIT 20');
+    $stmt->execute(["%$search%", "%$search%"]);
+    $found = $stmt->fetchAll();
+}
+$cards = [
+    [true, 'modules/reports/areas.php', 'map-pin', 'Children by para', 'How many children come from each village and para.'],
+    [hasPermission('fees.view'), 'modules/reports/fund.php', 'wallet', 'Fund account', 'Admission fees and pranami against what was spent.'],
+    [hasPermission('progress.view'), 'modules/progress/index.php', 'trending-up', 'Progress', 'Attendance and marks of every student.'],
+    [hasPermission('progress.view') && schoolUses('weekly'), 'modules/progress/weekly.php', 'star', 'Weekly result', 'Attendance, new verses and marks of each week'],
+    [hasPermission('inspections.view'), 'modules/inspections/index.php', 'clipboard-check', 'Inspections', 'What the field inspectors saw.'],
+    [hasPermission('distribution.view'), 'modules/distribution/index.php', 'package', 'Distribution', 'Who received books, notebooks and pens.'],
+];
+pageStart(t('Reports'), t('Schools'), t('Every report can be printed on A4 paper or saved as PDF.'));
 ?>
-<div class="flex-1 flex bg-emerald-50/40">
-    <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
-        <div class="max-w-6xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-    <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-    <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-    <div class="relative z-10 px-6 py-8 sm:px-8">
-        <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">Print &amp; export</p>
-        <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Reports</h1>
-        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Printable attendance sheets, report cards, fee receipts, and distribution summaries.</p>
-    </div>
-</section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Attendance sheet</h2>
-                <p class="text-sm text-slate-600">A4 printable sheet for a teaching session.</p>
-                <form class="mt-4 grid gap-3 md:grid-cols-4" method="get" action="<?= appBaseUrl() ?>/modules/reports/attendance_sheet.php">
-                    <select name="session_id" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm md:col-span-3" required>
-                        <option value="">Select session</option>
-                        <?php foreach ($sessions as $session): ?>
-                            <option value="<?= (int) $session['id'] ?>"><?= htmlspecialchars($session['session_date']) ?> — <?= htmlspecialchars($session['center_name']) ?> (<?= htmlspecialchars($session['type']) ?>)</option>
-                        <?php endforeach; ?>
-                    </select>
-                    <button class="rounded-full bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">Open</button>
-                </form>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Report card</h2>
-                <p class="text-sm text-slate-600">Attendance %, task performance, and fee status for one student.</p>
-                <form class="mt-4 grid gap-3 md:grid-cols-4" method="get" action="<?= appBaseUrl() ?>/modules/reports/report_card.php">
-                    <select name="id" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm md:col-span-3" required>
-                        <option value="">Select student</option>
-                        <?php foreach ($students as $student): ?>
-                            <option value="<?= (int) $student['id'] ?>"><?= htmlspecialchars($student['student_id']) ?> — <?= htmlspecialchars($student['name']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <button class="rounded-full bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">Open</button>
-                </form>
-                <?php if (empty($students)): ?>
-                    <p class="mt-2 text-xs text-slate-500">No students in your scope yet.</p>
-                <?php endif; ?>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Fee receipt</h2>
-                <p class="text-sm text-slate-600">Receipt for a fee payment. Generate it from the Fees page per record.</p>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Distribution summary</h2>
-                <p class="text-sm text-slate-600">Zone-wise materials distributed. Generate it from the Distribution page per plan.</p>
-            </section>
-        </div>
-    </main>
+<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <?php foreach ($cards as [$show, $path, $icon, $title, $text]): if (!$show) { continue; } ?>
+        <a href="<?= $base ?>/<?= $path ?>" class="<?= UI_CARD ?> flex gap-3 transition hover:border-emerald-400"><i data-lucide="<?= $icon ?>" class="mt-0.5 h-5 w-5 shrink-0 text-emerald-700"></i><span><b class="block text-slate-900"><?= t($title) ?></b><span class="text-sm text-slate-600"><?= t($text) ?></span></span></a>
+    <?php endforeach; ?>
 </div>
-<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
+<div class="grid gap-5 lg:grid-cols-2 lg:items-start">
+    <section class="<?= UI_CARD ?>">
+        <h2 class="text-lg font-bold text-slate-900"><?= t('Attendance sheet') ?></h2>
+        <?php if (!$sessions): ?><p class="mt-3 text-sm text-slate-500"><?= t('No class has been held yet.') ?></p><?php else: ?>
+            <form method="get" action="<?= $base ?>/modules/reports/attendance_sheet.php" class="mt-3 flex gap-2"><select name="session_id" required aria-label="<?= t('Class') ?>" class="<?= UI_INPUT ?>"><?php foreach ($sessions as $row): ?><option value="<?= (int) $row['id'] ?>"><?= dateText($row['session_date']) ?> — <?= e($row['center_name']) ?></option><?php endforeach; ?></select><button class="<?= UI_BTN ?>"><?= t('Open') ?></button></form>
+        <?php endif; ?>
+    </section>
+    <section class="<?= UI_CARD ?>">
+        <h2 class="text-lg font-bold text-slate-900"><?= t('Report card') ?></h2>
+        <form method="get" class="mt-3 flex gap-2"><input type="search" name="student" required value="<?= e($search) ?>" placeholder="<?= t('Student name or ID') ?>" aria-label="<?= t('Student name or ID') ?>" class="<?= UI_INPUT ?>"><button class="<?= UI_BTN ?>"><?= t('Search') ?></button></form>
+        <?php if ($search !== '' && !$found): ?><p class="mt-3 text-sm text-slate-500"><?= t('No students found.') ?></p><?php endif; ?>
+        <ul class="mt-2 divide-y divide-slate-100 text-sm"><?php foreach ($found as $row): ?><li><a class="block py-3 font-semibold text-emerald-800 hover:underline" href="<?= $base ?>/modules/reports/report_card.php?id=<?= (int) $row['id'] ?>"><?= e($row['name']) ?> <span class="font-normal text-slate-600"><?= e($row['student_id']) ?> · <?= e($row['center_name']) ?></span></a></li><?php endforeach; ?></ul>
+    </section>
+</div>
+<?php pageEnd(); ?>

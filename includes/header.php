@@ -1,108 +1,86 @@
 <?php
+/**
+ * Top of every page. A public page sets $publicPage = true and may set
+ * $metaDescription, $canonical (path) and $jsonLd (array). Other pages stay
+ * out of search engines.
+ */
 require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/helpers.php';
 $base = appBaseUrl();
-if (function_exists('getSettings')) {
-    $hdrSettings = getSettings();
-    $siteLogo = $hdrSettings['site_logo'] ?? '';
-    $siteFavicon = $hdrSettings['site_favicon'] ?? '';
-} else {
-    $siteLogo = '';
-    $siteFavicon = '';
-}
+$signedIn = !empty($_SESSION['user_id']);
+$siteLogo = setting('site_logo');
+$siteFavicon = setting('site_favicon');
+$pageTitle = isset($pageTitle) ? t($pageTitle) : appName();
+$fullTitle = str_contains($pageTitle, appName()) ? $pageTitle : $pageTitle . ' | ' . appName();
+$public = !empty($publicPage);
+$organizationName = $signedIn && !$public && !isAdmin() ? currentOrganizationName() : '';
 ?><!DOCTYPE html>
-<html lang="en">
+<html lang="<?= lang() ?>"<?= isDark() ? ' class="dark"' : '' ?>>
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= htmlspecialchars($pageTitle ?? 'Gitaloy — Village Student Management') ?></title>
-    <?php if ($siteFavicon !== ''): ?>
-        <link rel="icon" href="<?= $base ?>/<?= htmlspecialchars($siteFavicon) ?>">
-    <?php endif; ?>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-    <link rel="stylesheet" href="<?= $base ?>/assets/css/style.css">
-</head>
-<body class="min-h-screen bg-emerald-50/40 text-slate-800 antialiased">
-    <div class="flex min-h-screen flex-col">
-        <?php if (!empty($showTopBar) && function_exists('getSettings')): ?>
-            <?php
-            $tbSettings = $hdrSettings ?? getSettings();
-            $tbEmail = $tbSettings['contact_email'] ?? '';
-            $tbPhone = $tbSettings['contact_phone'] ?? '';
-            $tbSocials = [
-                'facebook' => $tbSettings['social_facebook'] ?? '',
-                'youtube' => $tbSettings['social_youtube'] ?? '',
-                'whatsapp' => $tbSettings['social_whatsapp'] ?? '',
-                'instagram' => $tbSettings['social_instagram'] ?? '',
-            ];
-            $tbHasSocials = array_filter($tbSocials) !== [];
-            ?>
-            <?php if ($tbEmail !== '' || $tbPhone !== '' || $tbHasSocials): ?>
-                <div class="hidden bg-emerald-950 text-emerald-100 sm:block">
-                    <div class="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-2 text-xs font-semibold lg:px-8">
-                        <div class="flex flex-wrap items-center gap-4">
-                            <?php if ($tbPhone !== ''): ?>
-                                <span class="inline-flex items-center gap-1.5"><i data-lucide="phone" class="h-3.5 w-3.5 text-emerald-400"></i><?= htmlspecialchars($tbPhone) ?></span>
-                            <?php endif; ?>
-                            <?php if ($tbEmail !== ''): ?>
-                                <span class="inline-flex items-center gap-1.5"><i data-lucide="mail" class="h-3.5 w-3.5 text-emerald-400"></i><?= htmlspecialchars($tbEmail) ?></span>
-                            <?php endif; ?>
-                        </div>
-                        <?php if ($tbHasSocials): ?>
-                            <div class="flex items-center gap-3">
-                                <?php if ($tbSocials['facebook'] !== ''): ?><a href="<?= htmlspecialchars($tbSocials['facebook']) ?>" target="_blank" rel="noopener" class="text-emerald-200 transition hover:text-white" aria-label="Facebook"><i data-lucide="facebook" class="h-3.5 w-3.5"></i></a><?php endif; ?>
-                                <?php if ($tbSocials['youtube'] !== ''): ?><a href="<?= htmlspecialchars($tbSocials['youtube']) ?>" target="_blank" rel="noopener" class="text-emerald-200 transition hover:text-white" aria-label="YouTube"><i data-lucide="youtube" class="h-3.5 w-3.5"></i></a><?php endif; ?>
-                                <?php if ($tbSocials['whatsapp'] !== ''): ?><a href="<?= htmlspecialchars($tbSocials['whatsapp']) ?>" target="_blank" rel="noopener" class="text-emerald-200 transition hover:text-white" aria-label="WhatsApp"><i data-lucide="message-circle" class="h-3.5 w-3.5"></i></a><?php endif; ?>
-                                <?php if ($tbSocials['instagram'] !== ''): ?><a href="<?= htmlspecialchars($tbSocials['instagram']) ?>" target="_blank" rel="noopener" class="text-emerald-200 transition hover:text-white" aria-label="Instagram"><i data-lucide="instagram" class="h-3.5 w-3.5"></i></a><?php endif; ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
-                </div>
-            <?php endif; ?>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?= htmlspecialchars($fullTitle) ?></title>
+    <?php if ($public): ?>
+        <?php $pageUrl = siteUrl($canonical ?? '/'); ?>
+        <meta name="description" content="<?= htmlspecialchars($metaDescription ?? '') ?>">
+        <link rel="canonical" href="<?= htmlspecialchars($pageUrl . (lang() === 'en' ? '?lang=en' : '')) ?>">
+        <link rel="alternate" hreflang="bn" href="<?= htmlspecialchars($pageUrl) ?>">
+        <link rel="alternate" hreflang="en" href="<?= htmlspecialchars($pageUrl) ?>?lang=en">
+        <link rel="alternate" hreflang="x-default" href="<?= htmlspecialchars($pageUrl) ?>">
+        <meta property="og:type" content="website">
+        <meta property="og:site_name" content="<?= htmlspecialchars(appName()) ?>">
+        <meta property="og:title" content="<?= htmlspecialchars($fullTitle) ?>">
+        <meta property="og:description" content="<?= htmlspecialchars($metaDescription ?? '') ?>">
+        <meta property="og:url" content="<?= htmlspecialchars($pageUrl) ?>">
+        <meta property="og:locale" content="<?= tr('bn_BD', 'en_US') ?>">
+        <meta property="og:image" content="<?= htmlspecialchars(siteUrl('/assets/img/og.png')) ?>">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image:height" content="630">
+        <meta name="twitter:card" content="summary_large_image">
+        <?php if (!empty($jsonLd)): ?>
+            <script type="application/ld+json"><?= json_encode($jsonLd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
         <?php endif; ?>
-        <header class="sticky top-0 z-30 border-b border-emerald-100 bg-white/95 backdrop-blur">
-            <div class="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
-                <?php if (!empty($_SESSION['user_id'])): ?>
-                    <button id="sidebar-open" type="button" class="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-slate-700 transition hover:bg-emerald-50 lg:hidden" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded="false">
-                        <i data-lucide="menu" class="h-5 w-5"></i>
-                    </button>
-                    <button id="sidebar-toggle" type="button" class="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-700 transition hover:bg-emerald-50 lg:inline-flex" aria-label="Toggle sidebar" aria-controls="app-sidebar" aria-pressed="false" title="Toggle sidebar">
+    <?php else: ?>
+        <meta name="robots" content="noindex, nofollow">
+    <?php endif; ?>
+    <meta name="theme-color" content="<?= isDark() ? '#0b1713' : '#064e3b' ?>">
+    <link rel="icon" href="<?= $siteFavicon !== '' ? $base . '/' . htmlspecialchars($siteFavicon) : asset('assets/img/logo.svg') ?>">
+    <link rel="apple-touch-icon" href="<?= asset('assets/img/icon-192.png') ?>">
+    <link rel="manifest" href="<?= $base ?>/manifest.php">
+    <?php if (lang() === 'bn'): ?>
+        <link rel="preload" href="<?= $base ?>/assets/fonts/hind-siliguri-bengali-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <?php endif; ?>
+    <link rel="stylesheet" href="<?= asset('assets/css/app.css') ?>">
+</head>
+<body class="min-h-screen bg-emerald-50/40 text-slate-800 antialiased <?= $signedIn && !$public ? 'has-bottom-nav' : '' ?>">
+    <a href="#content" class="skip-link"><?= t('Skip to content') ?></a>
+    <div class="flex min-h-screen flex-col">
+        <header class="no-print sticky top-0 z-30 border-b border-emerald-100 bg-white">
+            <div class="flex h-16 items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8 <?= $public ? 'mx-auto max-w-6xl' : '' ?>">
+                <?php if ($signedIn && !$public): ?>
+                    <button id="sidebar-toggle" type="button" class="hidden h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-700 transition hover:bg-emerald-50 lg:inline-flex" aria-label="<?= t('Toggle sidebar') ?>" aria-controls="app-sidebar">
                         <i data-lucide="panel-left" class="h-5 w-5"></i>
                     </button>
                 <?php endif; ?>
-                <a href="<?= $base ?>/<?= !empty($_SESSION['user_id']) ? 'modules/dashboard/index.php' : 'index.php' ?>" class="flex min-w-0 items-center gap-2.5">
-                    <?php if ($siteLogo !== ''): ?>
-                        <img src="<?= $base ?>/<?= htmlspecialchars($siteLogo) ?>" alt="Site logo" class="h-9 w-9 shrink-0 rounded-xl border border-emerald-100 object-cover">
-                    <?php else: ?>
-                        <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-900 text-lg">🌾</span>
-                    <?php endif; ?>
-                    <span class="min-w-0">
-                        <span class="block truncate text-sm font-extrabold text-slate-900">Gitaloy</span>
-                        <span class="block truncate text-[11px] font-semibold text-emerald-600/80">Village Education Program</span>
-                    </span>
+                <a href="<?= $base ?>/<?= $signedIn && !$public ? 'modules/dashboard/index.php' : '' ?>" class="flex min-w-0 items-center gap-2.5">
+                    <img src="<?= $siteLogo !== '' ? $base . '/' . htmlspecialchars($siteLogo) : asset('assets/img/logo.svg') ?>" alt="" width="40" height="40" class="h-10 w-10 shrink-0 rounded-xl object-cover">
+                    <span class="min-w-0"><span class="block truncate text-lg font-extrabold leading-tight text-emerald-950"><?= htmlspecialchars(appName()) ?></span><?php if ($organizationName !== ''): ?><span class="block truncate text-xs font-semibold text-slate-600"><?= htmlspecialchars($organizationName) ?></span><?php endif; ?></span>
                 </a>
-                <div class="ml-auto flex items-center gap-2 sm:gap-3">
-                    <?php if (!empty($_SESSION['user_id'])): ?>
-                        <span class="inline-flex items-center gap-2 rounded-full border border-emerald-100 bg-emerald-50 px-3.5 py-1.5 text-sm font-semibold text-emerald-900">
-                            <span class="relative flex h-2 w-2">
-                                <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
-                                <span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-500"></span>
-                            </span>
-                            <span class="hidden sm:inline">Hello, <?= htmlspecialchars($_SESSION['name'] ?? $_SESSION['role_name'] ?? 'Guest') ?></span>
-                        </span>
-                        <a href="<?= $base ?>/modules/auth/login.php?logout=1" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-rose-600">
-                            <i data-lucide="log-out" class="h-4 w-4"></i>
-                            <span class="hidden sm:inline">Logout</span>
+                <div class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+                    <a href="<?= langSwitchUrl() ?>" rel="nofollow" class="inline-flex min-h-[44px] items-center rounded-lg px-3 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-50" lang="<?= tr('en', 'bn') ?>"><?= tr('English', 'বাংলা') ?></a>
+                    <button type="button" id="theme-switch" class="grid h-11 w-11 place-items-center rounded-lg text-emerald-900 transition hover:bg-emerald-50" aria-label="<?= t('Dark or light mode') ?>" title="<?= t('Dark or light mode') ?>" aria-pressed="<?= isDark() ? 'true' : 'false' ?>"><span class="dark:hidden"><i data-lucide="moon" class="h-5 w-5"></i></span><span class="hidden dark:block"><i data-lucide="sun" class="h-5 w-5"></i></span></button>
+                    <?php if ($signedIn && !$public): ?>
+                        <a href="<?= $base ?>/modules/account/index.php" class="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-sm font-semibold text-slate-800 transition hover:bg-emerald-50 sm:px-3">
+                            <span class="grid h-8 w-8 place-items-center rounded-full bg-emerald-100 text-emerald-900"><?= htmlspecialchars(initial($_SESSION['name'] ?? '')) ?></span>
+                            <span class="hidden max-w-[10rem] truncate sm:inline"><?= htmlspecialchars($_SESSION['name'] ?? '') ?></span>
                         </a>
+                    <?php elseif ($signedIn): ?>
+                        <a href="<?= $base ?>/modules/dashboard/index.php" class="inline-flex min-h-[44px] items-center rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white transition hover:bg-emerald-900"><?= t('Dashboard') ?></a>
                     <?php else: ?>
-                        <a href="<?= $base ?>/modules/auth/login.php" class="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700">
-                            <i data-lucide="log-in" class="h-4 w-4"></i>Sign in
-                        </a>
+                        <a href="<?= $base ?>/modules/auth/login.php" class="inline-flex min-h-[44px] items-center rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white transition hover:bg-emerald-900"><?= t('Sign in') ?></a>
                     <?php endif; ?>
                 </div>
             </div>
         </header>
-        <div id="sidebar-backdrop" class="fixed inset-0 z-40 hidden bg-emerald-950/60 backdrop-blur-sm lg:hidden"></div>
+        <div id="sidebar-backdrop" class="fixed inset-0 z-40 hidden bg-emerald-950/60 lg:hidden"></div>
+        <div id="content" class="contents"></div>

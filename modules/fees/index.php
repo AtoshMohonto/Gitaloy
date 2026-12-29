@@ -1,11 +1,12 @@
 <?php
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/ui.php';
 require_once __DIR__ . '/fee_db.php';
 require_once __DIR__ . '/../students/student_db.php';
-require_once __DIR__ . '/../attendance/attendance_db.php';
 
 requirePermission('fees.view');
+requirePostPermission('fees.manage');
+$canManage = hasPermission('fees.manage');
 
 $pdo = getDbConnection();
 $success = null;
@@ -23,25 +24,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'create_fee') {
         $studentId = (int) ($_POST['student_id'] ?? 0);
         $headId = (int) ($_POST['head_id'] ?? 0);
-        $periodType = $_POST['period_type'] ?? 'Friday';
+        $periodType = in_array($_POST['period_type'] ?? '', ['Friday', 'Monthly'], true) ? $_POST['period_type'] : 'Admission';
         $month = trim($_POST['month'] ?? '');
         $sessionId = (int) ($_POST['session_id'] ?? 0);
         $amount = (float) ($_POST['amount'] ?? 0);
-        $paidNow = (float) ($_POST['paid_now'] ?? 0);
+        $paidNow = min(max((float) ($_POST['paid_now'] ?? 0), 0), max($amount, 0));
         $dueDate = trim($_POST['due_date'] ?? '');
 
         if ($studentId <= 0 || $amount <= 0) {
             $error = 'Student and amount are required.';
+            } elseif (!studentInScope($studentId)) {
+                $error = 'You do not have permission to do this.';
+            } elseif ($periodType === 'Admission' && hasAdmissionFee($studentId, activeYearId())) {
+                $error = 'This student already has an admission fee for this year.';
         } elseif ($periodType === 'Monthly' && $month === '') {
             $error = 'Month is required for monthly fees.';
-        } elseif ($periodType === 'Friday' && $sessionId > 0) {
-            $existing = $pdo->prepare('SELECT id FROM fees WHERE student_id = ? AND session_id = ? LIMIT 1');
-            $existing->execute([$studentId, $sessionId]);
-            if ($existing->fetch()) {
-                $error = 'A Friday fee already exists for this student in this session.';
-            }
+            } elseif ($dueDate !== '' && !isValidDateString($dueDate)) {
+                $error = 'Please enter a valid date.';
         } else {
-            $status = $paidNow >= $amount ? 'Paid' : ($paidNow > 0 ? 'Partial' : 'Unpaid');
+            $status = feeStatus($amount, $paidNow);
+            if ($periodType === 'Admission' && $headId <= 0) {
+                $headId = (int) admissionHeadId();
+            }
             createFee([
                 'student_id' => $studentId,
                 'head_id' => $headId > 0 ? $headId : null,
@@ -65,11 +69,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $payment = (float) ($_POST['payment'] ?? 0);
         $fee = getFeeById($feeId);
         if ($fee && $payment > 0) {
-            $newPaid = round((float) $fee['paid_amount'] + $payment, 2);
-            $status = $newPaid >= (float) $fee['amount'] ? 'Paid' : 'Partial';
+            $newPaid = min(round((float) $fee['paid_amount'] + $payment, 2), (float) $fee['amount']);
+            $status = feeStatus((float) $fee['amount'], $newPaid);
             updateFeePayment($feeId, $newPaid, $status);
             $success = 'Payment recorded.';
             logActivity('Recorded payment of ' . number_format($payment, 2) . ' BDT for fee #' . $feeId, 'fees');
+        }
+    }
+
+    if ($action === 'bulk_admission') {
+        $centerId = (int) ($_POST['center_id'] ?? 0);
+        $amount = (float) ($_POST['amount'] ?? 0);
+        if (!centerInScope($centerId)) {
+            $error = 'Please choose a school in your area.';
+        } elseif ($amount <= 0) {
+            $error = 'Amount must be greater than zero.';
+        } else {
+            $added = createAdmissionFeesForCenter($centerId, $amount);
+            $success = t('Admission fee added for %s students.', num($added));
+            logActivity('Added admission fees for ' . $added . ' students at center #' . $centerId, 'fees');
         }
     }
 
@@ -81,10 +99,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'create_expense') {
         $amount = (float) ($_POST['amount'] ?? 0);
-        $category = trim($_POST['category'] ?? 'General');
+        $category = in_array($_POST['category'] ?? '', expenseCategories(), true) ? $_POST['category'] : 'Other';
         $description = trim($_POST['description'] ?? '');
         $centerId = (int) ($_POST['center_id'] ?? 0);
-        $expenseDate = trim($_POST['expense_date'] ?? date('Y-m-d'));
+        $expenseDate = isValidDateString(postText('expense_date', 10)) ? postText('expense_date', 10) : date('Y-m-d');
 
         if ($amount <= 0) {
             $error = 'Expense amount must be greater than zero.';
@@ -92,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($centerId <= 0 && $isTeacher) {
                 $centerId = $teacherCenterId;
             }
-            if ($isTeacher && $centerId !== $teacherCenterId) {
+            if (!isAdmin() && !centerInScope((int) $centerId)) {
                 $error = 'You can only add expenses for your own center.';
             } else {
                 createExpense([
@@ -118,312 +136,121 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$yearId = activeYearId();
+$yearId = (int) ($_GET['year_id'] ?? activeYearId());
+$centers = getScopedCenters();
+$centerId = count($centers) === 1 ? (int) $centers[0]['id'] : (int) ($_REQUEST['center_id'] ?? 0);
+if ($centerId && !centerInScope($centerId)) {
+    $centerId = 0;
+}
 $filters = [
-    'center_id' => $isTeacher ? (string) $teacherCenterId : (trim($_GET['center_id'] ?? '')),
-    'period_type' => trim($_GET['period_type'] ?? ''),
-    'status' => trim($_GET['status'] ?? ''),
-    'year_id' => trim($_GET['year_id'] ?? (string) $yearId),
+    'center_id' => $centerId ?: '',
+    'period_type' => in_array($_GET['period_type'] ?? '', ['Admission', 'Monthly', 'Friday'], true) ? $_GET['period_type'] : '',
+    'status' => in_array($_GET['status'] ?? '', ['Paid', 'Partial', 'Unpaid'], true) ? $_GET['status'] : '',
+    'year_id' => $yearId,
 ];
 $fees = getFees(array_filter($filters, fn($v) => $v !== ''));
-
-$expFilters = [
-    'year_id' => $filters['year_id'],
-    'center_id' => $filters['center_id'],
-];
-$expenses = getExpenses(array_filter($expFilters, fn($v) => $v !== ''));
-$expenseSum = array_sum(array_map(fn($e) => (float) $e['amount'], $expenses));
-
+$expenses = getExpenses(array_filter(['year_id' => $yearId, 'center_id' => $centerId]));
 $stats = feeStats($yearId);
 $estats = expenseStats($yearId);
-
-$scopedStudents = getStudents([]);
-$centers = $pdo->query('SELECT c.id, c.name FROM centers c ' . getCenterScopeJoins('c') . ' WHERE ' . getCenterScopeFilter('c') . ' ORDER BY c.name')->fetchAll();
-$feeHeads = getFeeHeads();
 $years = getAcademicYears();
-$pendingSessions = getSessions(['year_id' => (string) $yearId]);
+$students = $canManage && $centerId ? getStudents(['status' => 'Active', 'center_id' => $centerId], 's.id, s.student_id, s.name') : [];
+$url = appBaseUrl() . '/modules/fees/index.php' . ($centerId ? '?center_id=' . $centerId : '');
+$periodNames = ['Admission' => t('Admission fee'), 'Monthly' => t('Monthly fee'), 'Friday' => t('Friday fee')];
+$statusStyle = ['Paid' => 'bg-emerald-100 text-emerald-900', 'Partial' => 'bg-amber-100 text-amber-900', 'Unpaid' => 'bg-rose-100 text-rose-900'];
 
-require_once __DIR__ . '/../../includes/header.php';
+pageStart(t('Fees & expenses'), t('Fund'), t('Admission fees collected, and what the money was spent on.'));
+alerts($success, $error);
 ?>
-<div class="flex-1 flex bg-emerald-50/40">
-    <?php require_once __DIR__ . '/../../includes/sidebar.php'; ?>
-    <main class="flex-1 p-6 lg:p-10">
-        <div class="max-w-7xl mx-auto space-y-6">
-            <section class="relative overflow-hidden rounded-2xl bg-emerald-900 shadow-sm">
-    <div class="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-600/30 blur-3xl"></div>
-    <div class="pointer-events-none absolute -bottom-24 right-32 h-52 w-52 rounded-full bg-emerald-500/25 blur-3xl"></div>
-    <div class="relative z-10 px-6 py-8 sm:px-8">
-        <p class="text-xs font-bold uppercase tracking-widest text-emerald-300">Money &amp; expenses</p>
-        <h1 class="mt-1 text-2xl font-extrabold text-white sm:text-3xl">Fees &amp; Expenses</h1>
-        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-emerald-100/80">Track per-head fees (Friday or monthly) and day-to-day center expenses.</p>
-    </div>
+<section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <?php statCard(t('Fees to collect'), '৳ ' . money($stats['billed']), 'receipt'); ?>
+    <?php statCard(t('Fees collected'), '৳ ' . money($stats['collected']), 'wallet'); ?>
+    <?php statCard(t('Fees due'), '৳ ' . money($stats['due']), 'clock'); ?>
+    <?php statCard(t('Money spent'), '৳ ' . money($estats['total']), 'arrow-up-right'); ?>
 </section>
 
-            <?php if ($success !== null): ?>
-                <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><?= $success ?></div>
-            <?php endif; ?>
-            <?php if ($error !== null): ?>
-                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><?= $error ?></div>
-            <?php endif; ?>
+<section class="<?= UI_CARD ?>">
+    <form method="get" class="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        <?php if (count($centers) > 1): ?><select name="center_id" aria-label="<?= t('School') ?>" class="<?= UI_INPUT ?>"><?= options($centers, $centerId ?: null, t('All schools')) ?></select><?php endif; ?>
+        <select name="period_type" aria-label="<?= t('Kind of fee') ?>" class="<?= UI_INPUT ?>"><option value=""><?= t('All fees') ?></option><?php foreach ($periodNames as $key => $label): ?><option value="<?= $key ?>" <?= $filters['period_type'] === $key ? 'selected' : '' ?>><?= $label ?></option><?php endforeach; ?></select>
+        <select name="status" aria-label="<?= t('Status') ?>" class="<?= UI_INPUT ?>"><option value=""><?= t('Any status') ?></option><?php foreach (array_keys($statusStyle) as $key): ?><option value="<?= $key ?>" <?= $filters['status'] === $key ? 'selected' : '' ?>><?= t($key) ?></option><?php endforeach; ?></select>
+        <select name="year_id" aria-label="<?= t('Year') ?>" class="<?= UI_INPUT ?>"><?= options($years, $yearId) ?></select>
+        <button class="<?= UI_BTN_LIGHT ?>"><?= t('Show') ?></button>
+    </form>
+</section>
 
-            <section class="grid gap-4 md:grid-cols-4">
-                <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Billed (active year)</p>
-                    <p class="mt-2 text-2xl font-semibold text-slate-900"><?= number_format($stats['billed'], 2) ?> BDT</p>
-                </div>
-                <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Collected</p>
-                    <p class="mt-2 text-2xl font-semibold text-emerald-600"><?= number_format($stats['collected'], 2) ?> BDT</p>
-                </div>
-                <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Outstanding</p>
-                    <p class="mt-2 text-2xl font-semibold <?= $stats['due'] > 0 ? 'text-amber-600' : 'text-slate-900' ?>"><?= number_format($stats['due'], 2) ?> BDT</p>
-                </div>
-                <div class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                    <p class="text-sm text-slate-500">Expenses (active year)</p>
-                    <p class="mt-2 text-2xl font-semibold text-rose-600"><?= number_format($estats['total'], 2) ?> BDT</p>
-                </div>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Add fee (per head)</h2>
-                <form class="mt-4 grid gap-4 md:grid-cols-8" method="post" action="<?= appBaseUrl() ?>/modules/fees/index.php">
-                    <?= csrfField() ?>
-                    <input type="hidden" name="action" value="create_fee">
-                    <div class="md:col-span-2">
-                        <label class="mb-1 block text-sm font-medium">Student</label>
-                        <select name="student_id" class="w-full rounded-xl border border-emerald-200 px-3 py-2" required>
-                            <option value="">Select student</option>
-                            <?php foreach ($scopedStudents as $student): ?>
-                                <option value="<?= (int) $student['id'] ?>"><?= htmlspecialchars($student['student_id']) ?> — <?= htmlspecialchars($student['name']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Head</label>
-                        <select name="head_id" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                            <option value="0">—</option>
-                            <?php foreach ($feeHeads as $head): ?>
-                                <option value="<?= (int) $head['id'] ?>"><?= htmlspecialchars($head['name']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Period</label>
-                        <select name="period_type" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                            <option value="Friday">Friday</option>
-                            <option value="Monthly">Monthly</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Month (if monthly)</label>
-                        <input type="month" name="month" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Amount (BDT)</label>
-                        <input type="number" step="0.01" min="0" name="amount" class="w-full rounded-xl border border-emerald-200 px-3 py-2" required>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Paid now (BDT)</label>
-                        <input type="number" step="0.01" min="0" name="paid_now" value="0" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Due date</label>
-                        <input type="date" name="due_date" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                    </div>
-                    <div class="md:col-span-8">
-                        <button class="rounded-full bg-emerald-700 px-6 py-2.5 font-semibold text-white">Add fee</button>
-                    </div>
+<?php if ($canManage): ?>
+    <?php if (!$centerId): ?>
+        <p class="rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm text-slate-700"><?= t('Choose one school above to add fees or expenses.') ?></p>
+    <?php else: ?>
+        <?php $fee = admissionFeeFor($centerId); ?>
+        <div class="grid gap-3 lg:grid-cols-3 lg:items-start">
+            <details class="<?= UI_CARD ?>">
+                <summary class="cursor-pointer py-1 font-bold text-slate-900"><?= t('Admission fee for every student') ?></summary>
+                <p class="mt-2 text-sm text-slate-600"><?= t('Adds this year\'s fee for each student who does not have one yet. Nobody is billed twice.') ?></p>
+                <form method="post" action="<?= $url ?>" class="mt-3 space-y-3"><?= csrfField() ?><input type="hidden" name="action" value="bulk_admission"><input type="hidden" name="center_id" value="<?= $centerId ?>">
+                    <label class="block text-sm font-medium"><?= t('Admission fee (Tk)') ?><input type="number" name="amount" min="1" step="1" required inputmode="decimal" value="<?= $fee > 0 ? $fee : '' ?>" class="mt-1 <?= UI_INPUT ?>"></label>
+                    <button class="<?= UI_BTN ?>"><?= t('Add for all') ?></button>
                 </form>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                        <h2 class="text-xl font-semibold text-slate-900">Fee records</h2>
-                        <p class="text-sm text-slate-600"><?= count($fees) ?> records in the current view.</p>
-                    </div>
-                    <form class="flex flex-wrap items-center gap-2" method="get" action="<?= appBaseUrl() ?>/modules/fees/index.php">
-                        <?php if (!$isTeacher): ?>
-                            <select name="center_id" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                                <option value="">All centers</option>
-                                <?php foreach ($centers as $center): ?>
-                                    <option value="<?= (int) $center['id'] ?>" <?= $filters['center_id'] === (string) $center['id'] ? 'selected' : '' ?>><?= htmlspecialchars($center['name']) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        <?php endif; ?>
-                        <select name="period_type" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                            <option value="">Any period</option>
-                            <option value="Friday" <?= $filters['period_type'] === 'Friday' ? 'selected' : '' ?>>Friday</option>
-                            <option value="Monthly" <?= $filters['period_type'] === 'Monthly' ? 'selected' : '' ?>>Monthly</option>
-                        </select>
-                        <select name="status" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                            <option value="">Any status</option>
-                            <option value="Paid" <?= $filters['status'] === 'Paid' ? 'selected' : '' ?>>Paid</option>
-                            <option value="Partial" <?= $filters['status'] === 'Partial' ? 'selected' : '' ?>>Partial</option>
-                            <option value="Unpaid" <?= $filters['status'] === 'Unpaid' ? 'selected' : '' ?>>Unpaid</option>
-                        </select>
-                        <select name="year_id" class="rounded-xl border border-emerald-200 px-3 py-2 text-sm">
-                            <?php foreach ($years as $year): ?>
-                                <option value="<?= (int) $year['id'] ?>" <?= $filters['year_id'] === (string) $year['id'] ? 'selected' : '' ?>><?= htmlspecialchars($year['name']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                        <button class="rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Filter</button>
-                    </form>
-                </div>
-
-                <div class="mt-4 overflow-x-auto">
-                    <table class="w-full min-w-[1000px] text-left text-sm">
-                        <thead>
-                            <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                <th class="px-3 py-3">Student</th>
-                                <th class="px-3 py-3">Head</th>
-                                <th class="px-3 py-3">Period</th>
-                                <th class="px-3 py-3 text-right">Amount</th>
-                                <th class="px-3 py-3 text-right">Paid</th>
-                                <th class="px-3 py-3">Status</th>
-                                <th class="px-3 py-3">Receipt</th>
-                                <th class="px-3 py-3">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <?php if (empty($fees)): ?>
-                                <tr><td colspan="8" class="px-3 py-10 text-center text-slate-500">No fee records in this view.</td></tr>
-                            <?php endif; ?>
-                            <?php foreach ($fees as $fee): ?>
-                                <tr class="bg-white">
-                                    <td class="px-3 py-4">
-                                        <p class="font-semibold text-slate-800"><?= htmlspecialchars($fee['student_name']) ?></p>
-                                        <p class="text-xs text-slate-500"><?= htmlspecialchars($fee['student_id']) ?></p>
-                                    </td>
-                                    <td class="px-3 py-4 text-slate-600"><?= htmlspecialchars($fee['head_name'] ?: '—') ?></td>
-                                    <td class="px-3 py-4 text-slate-600">
-                                        <?= htmlspecialchars($fee['period_type']) ?>
-                                        <?php if ($fee['month']): ?> (<?= htmlspecialchars($fee['month']) ?>)<?php endif; ?>
-                                        <?php if ($fee['session_date']): ?><br><span class="text-xs text-slate-400">Session <?= htmlspecialchars($fee['session_date']) ?></span><?php endif; ?>
-                                    </td>
-                                    <td class="px-3 py-4 text-right text-slate-700"><?= number_format((float) $fee['amount'], 2) ?></td>
-                                    <td class="px-3 py-4 text-right text-emerald-700 font-semibold"><?= number_format((float) $fee['paid_amount'], 2) ?></td>
-                                    <td class="px-3 py-4">
-                                        <span class="rounded-full <?= $fee['status'] === 'Paid' ? 'bg-emerald-50 text-emerald-700' : ($fee['status'] === 'Partial' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700') ?> px-2.5 py-0.5 text-xs font-medium"><?= htmlspecialchars($fee['status']) ?></span>
-                                    </td>
-                                    <td class="px-3 py-4">
-                                        <?php if ((float) $fee['paid_amount'] > 0): ?>
-                                            <a href="<?= appBaseUrl() ?>/modules/reports/fee_receipt.php?id=<?= (int) $fee['id'] ?>" class="rounded-full border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-slate-700">Receipt</a>
-                                        <?php else: ?>
-                                            <span class="text-xs text-slate-400">—</span>
-                                        <?php endif; ?>
-                                    </td>
-                                    <td class="px-3 py-4">
-                                        <div class="flex flex-wrap gap-2">
-                                            <?php if ((float) $fee['paid_amount'] < (float) $fee['amount']): ?>
-                                                <form method="post" action="<?= appBaseUrl() ?>/modules/fees/index.php" class="inline">
-                                                    <?= csrfField() ?>
-                                                    <input type="hidden" name="action" value="record_payment">
-                                                    <input type="hidden" name="fee_id" value="<?= (int) $fee['id'] ?>">
-                                                    <input type="number" name="payment" step="0.01" min="0" placeholder="Pay" class="w-20 rounded-xl border border-emerald-200 px-2 py-1.5 text-xs" required>
-                                                    <button class="rounded-full border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">Add</button>
-                                                </form>
-                                            <?php endif; ?>
-                                            <form method="post" action="<?= appBaseUrl() ?>/modules/fees/index.php" onsubmit="return confirm('Delete this fee record?');">
-                                                <?= csrfField() ?>
-                                                <input type="hidden" name="action" value="delete_fee">
-                                                <input type="hidden" name="fee_id" value="<?= (int) $fee['id'] ?>">
-                                                <button class="rounded-full border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50">Delete</button>
-                                            </form>
-                                        </div>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
-            <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm">
-                <h2 class="text-xl font-semibold text-slate-900">Add expense</h2>
-                <form class="mt-4 grid gap-4 md:grid-cols-5" method="post" action="<?= appBaseUrl() ?>/modules/fees/index.php">
-                    <?= csrfField() ?>
-                    <input type="hidden" name="action" value="create_expense">
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Amount (BDT)</label>
-                        <input type="number" step="0.01" min="0.01" name="amount" class="w-full rounded-xl border border-emerald-200 px-3 py-2" required>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Category</label>
-                        <select name="category" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                            <option>General</option><option>Transport</option><option>Materials</option><option>Snacks</option><option>Other</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Center</label>
-                        <select name="center_id" class="w-full rounded-xl border border-emerald-200 px-3 py-2" <?= $isTeacher ? 'disabled' : '' ?>>
-                            <option value="">No center</option>
-                            <?php foreach ($centers as $center): ?>
-                                <option value="<?= (int) $center['id'] ?>" <?= $isTeacher && $center['id'] == $teacherCenterId ? 'selected' : '' ?>><?= htmlspecialchars($center['name']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="md:col-span-2">
-                        <label class="mb-1 block text-sm font-medium">Description</label>
-                        <input type="text" name="description" class="w-full rounded-xl border border-emerald-200 px-3 py-2" placeholder="What was the expense?">
-                    </div>
-                    <div>
-                        <label class="mb-1 block text-sm font-medium">Date</label>
-                        <input type="date" name="expense_date" value="<?= date('Y-m-d') ?>" class="w-full rounded-xl border border-emerald-200 px-3 py-2">
-                    </div>
-                    <div class="md:col-span-5">
-                        <button class="rounded-full bg-emerald-700 px-6 py-2.5 font-semibold text-white">Add expense</button>
-                    </div>
+            </details>
+            <details class="<?= UI_CARD ?>">
+                <summary class="cursor-pointer py-1 font-bold text-slate-900"><?= t('Fee for one student') ?></summary>
+                <form method="post" action="<?= $url ?>" class="mt-3 space-y-3"><?= csrfField() ?><input type="hidden" name="action" value="create_fee"><input type="hidden" name="center_id" value="<?= $centerId ?>">
+                    <label class="block text-sm font-medium"><?= t('Student *') ?><select name="student_id" required class="mt-1 <?= UI_INPUT ?>"><option value=""><?= t('Select') ?></option><?php foreach ($students as $row): ?><option value="<?= (int) $row['id'] ?>"><?= e($row['name']) ?> (<?= e($row['student_id']) ?>)</option><?php endforeach; ?></select></label>
+                    <label class="block text-sm font-medium"><?= t('Kind of fee') ?><select name="period_type" class="mt-1 <?= UI_INPUT ?>"><?php foreach ($periodNames as $key => $label): ?><option value="<?= $key ?>"><?= $label ?></option><?php endforeach; ?></select></label>
+                    <label class="block text-sm font-medium"><?= t('Fee head') ?><select name="head_id" class="mt-1 <?= UI_INPUT ?>"><?= options(getFeeHeads(), null, '—') ?></select></label>
+                    <label class="block text-sm font-medium"><?= t('Month (only for a monthly fee)') ?><input type="month" name="month" class="mt-1 <?= UI_INPUT ?>"></label>
+                    <div class="grid grid-cols-2 gap-3"><label class="block text-sm font-medium"><?= t('Amount (Tk) *') ?><input type="number" name="amount" min="1" step="0.01" required inputmode="decimal" class="mt-1 <?= UI_INPUT ?>"></label><label class="block text-sm font-medium"><?= t('Paid now (Tk)') ?><input type="number" name="paid_now" min="0" step="0.01" inputmode="decimal" class="mt-1 <?= UI_INPUT ?>"></label></div>
+                    <label class="block text-sm font-medium"><?= t('Last date to pay') ?><input type="date" name="due_date" class="mt-1 <?= UI_INPUT ?>"></label>
+                    <button class="<?= UI_BTN ?>"><?= t('Add fee') ?></button>
                 </form>
-
-                <div class="mt-6 overflow-x-auto">
-                    <table class="w-full text-left text-sm">
-                        <thead>
-                            <tr class="text-xs uppercase tracking-wider text-slate-500 border-b border-emerald-100">
-                                <th class="px-3 py-3">Date</th>
-                                <th class="px-3 py-3">Category</th>
-                                <th class="px-3 py-3">Description</th>
-                                <th class="px-3 py-3">Center</th>
-                                <th class="px-3 py-3">By</th>
-                                <th class="px-3 py-3 text-right">Amount</th>
-                                <th class="px-3 py-3"></th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <?php if (empty($expenses)): ?>
-                                <tr><td colspan="7" class="px-3 py-8 text-center text-slate-500">No expenses yet. Total: 0.00 BDT</td></tr>
-                            <?php endif; ?>
-                            <?php foreach ($expenses as $expense): ?>
-                                <tr class="bg-white">
-                                    <td class="px-3 py-3 text-slate-700"><?= htmlspecialchars($expense['expense_date']) ?></td>
-                                    <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($expense['category']) ?></td>
-                                    <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($expense['description'] ?: '—') ?></td>
-                                    <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($expense['center_name'] ?: '—') ?></td>
-                                    <td class="px-3 py-3 text-slate-600"><?= htmlspecialchars($expense['user_name'] ?: '—') ?></td>
-                                    <td class="px-3 py-3 text-right font-semibold text-rose-700"><?= number_format((float) $expense['amount'], 2) ?></td>
-                                    <td class="px-3 py-3">
-                                        <form method="post" action="<?= appBaseUrl() ?>/modules/fees/index.php" onsubmit="return confirm('Delete this expense?');">
-                                            <?= csrfField() ?>
-                                            <input type="hidden" name="action" value="delete_expense">
-                                            <input type="hidden" name="expense_id" value="<?= (int) $expense['id'] ?>">
-                                            <button class="rounded-full border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600">Delete</button>
-                                        </form>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                            <?php if (!empty($expenses)): ?>
-                                <tr class="bg-slate-50 font-semibold">
-                                    <td colspan="5" class="px-3 py-3 text-slate-800">Total expenses</td>
-                                    <td class="px-3 py-3 text-right text-rose-700"><?= number_format($expenseSum, 2) ?> BDT</td>
-                                    <td></td>
-                                </tr>
-                            <?php endif; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
+            </details>
+            <details class="<?= UI_CARD ?>">
+                <summary class="cursor-pointer py-1 font-bold text-slate-900"><?= t('Add an expense') ?></summary>
+                <form method="post" action="<?= $url ?>" class="mt-3 space-y-3"><?= csrfField() ?><input type="hidden" name="action" value="create_expense"><input type="hidden" name="center_id" value="<?= $centerId ?>">
+                    <label class="block text-sm font-medium"><?= t('For what') ?><select name="category" class="mt-1 <?= UI_INPUT ?>"><?php foreach (expenseCategories() as $category): ?><option value="<?= e($category) ?>"><?= e(t($category)) ?></option><?php endforeach; ?></select></label>
+                    <label class="block text-sm font-medium"><?= t('Amount (Tk) *') ?><input type="number" name="amount" min="0.01" step="0.01" required inputmode="decimal" class="mt-1 <?= UI_INPUT ?>"></label>
+                    <label class="block text-sm font-medium"><?= t('Details') ?><input name="description" maxlength="255" class="mt-1 <?= UI_INPUT ?>"></label>
+                    <label class="block text-sm font-medium"><?= t('Date') ?><input type="date" name="expense_date" required value="<?= date('Y-m-d') ?>" max="<?= date('Y-m-d') ?>" class="mt-1 <?= UI_INPUT ?>"></label>
+                    <button class="<?= UI_BTN ?>"><?= t('Add expense') ?></button>
+                </form>
+            </details>
         </div>
-    </main>
-</div>
-<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
+    <?php endif; ?>
+<?php endif; ?>
+
+<section class="<?= UI_CARD ?>">
+    <h2 class="text-lg font-bold text-slate-900"><?= t('Fees') ?> (<?= num(count($fees)) ?>)</h2>
+    <?php if (!$fees): ?><p class="mt-3 text-sm text-slate-500"><?= t('No fees here yet.') ?></p><?php endif; ?>
+    <?php if (count($fees) >= 500): ?><p class="mt-2 text-sm text-slate-600"><?= t('Showing the latest 500. Choose a school or status to see fewer.') ?></p><?php endif; ?>
+    <ul class="mt-3 divide-y divide-slate-100">
+        <?php foreach ($fees as $row): ?>
+            <?php $left = round((float) $row['amount'] - (float) $row['paid_amount'], 2); ?>
+            <li class="flex flex-wrap items-center gap-3 py-3">
+                <div class="min-w-0 flex-1 basis-64">
+                    <p class="truncate font-semibold text-slate-900"><?= e($row['student_name']) ?> <span class="ml-1 rounded-full px-2 py-0.5 text-xs font-semibold <?= $statusStyle[$row['status']] ?? '' ?>"><?= t($row['status']) ?></span></p>
+                    <p class="text-sm text-slate-600"><?= $periodNames[$row['period_type']] ?? e($row['period_type']) ?><?= $row['month'] ? ' ' . e(num($row['month'])) : '' ?><?= $row['head_name'] && $row['period_type'] !== 'Admission' ? ' · ' . e($row['head_name']) : '' ?> · <?= t('Paid %s of %s', '৳ ' . money($row['paid_amount']), '৳ ' . money($row['amount'])) ?></p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <?php if ($canManage && $left > 0): ?><form method="post" action="<?= $url ?>" class="flex gap-2"><?= csrfField() ?><input type="hidden" name="action" value="record_payment"><input type="hidden" name="fee_id" value="<?= (int) $row['id'] ?>"><input type="number" name="payment" min="0.01" max="<?= $left ?>" step="0.01" required inputmode="decimal" value="<?= $left ?>" aria-label="<?= t('Amount received') ?>" class="<?= UI_INPUT ?> !w-28"><button class="<?= UI_BTN ?> !px-4"><?= t('Received') ?></button></form><?php endif; ?>
+                    <?php if ((float) $row['paid_amount'] > 0 && hasPermission('reports.view')): ?><a href="<?= appBaseUrl() ?>/modules/reports/fee_receipt.php?id=<?= (int) $row['id'] ?>" class="<?= UI_BTN_LIGHT ?>"><?= t('Receipt') ?></a><?php endif; ?>
+                    <?php if ($canManage): ?><form method="post" action="<?= $url ?>" onsubmit="return confirm(<?= tj('Delete this fee record?') ?>);"><?= csrfField() ?><input type="hidden" name="action" value="delete_fee"><input type="hidden" name="fee_id" value="<?= (int) $row['id'] ?>"><button class="<?= UI_BTN_DANGER ?>"><?= t('Delete') ?></button></form><?php endif; ?>
+                </div>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+
+<section class="<?= UI_CARD ?>">
+    <h2 class="text-lg font-bold text-slate-900"><?= t('Expenses') ?></h2>
+    <?php if (!$expenses): ?><p class="mt-3 text-sm text-slate-500"><?= t('No expenses yet.') ?></p><?php endif; ?>
+    <ul class="mt-3 divide-y divide-slate-100 text-sm">
+        <?php foreach ($expenses as $row): ?>
+            <li class="flex flex-wrap items-center gap-3 py-3">
+                <div class="min-w-0 flex-1"><p class="font-semibold text-slate-900"><?= e(t($row['category'])) ?><?= $row['description'] ? ' — ' . e($row['description']) : '' ?></p><p class="text-slate-600"><?= dateText($row['expense_date']) ?><?= count($centers) > 1 ? ' · ' . e($row['center_name'] ?: '—') : '' ?> · <?= e($row['user_name'] ?: '—') ?></p></div>
+                <b>৳ <?= money($row['amount']) ?></b>
+                <?php if ($canManage): ?><form method="post" action="<?= $url ?>" onsubmit="return confirm(<?= tj('Delete this expense?') ?>);"><?= csrfField() ?><input type="hidden" name="action" value="delete_expense"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>"><button class="<?= UI_BTN_DANGER ?>"><?= t('Delete') ?></button></form><?php endif; ?>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+<?php pageEnd(); ?>
