@@ -943,7 +943,7 @@ return [
     'User' => 'ব্যবহারকারী',
     'User accounts' => 'ব্যবহারকারীর অ্যাকাউন্ট',
     'Username' => 'ইউজারনেম',
-    'Username (English)' => 'ইউজারনেম (ইংরেজিতে)',
+   
     'Username and password are required.' => 'ইউজারনেম ও পাসওয়ার্ড দিন।',
     'Username or email' => 'ইউজারনেম বা ইমেইল',
     'Username: at least 3 English letters or numbers, no spaces.' => 'ইউজারনেমে অন্তত ৩টি ইংরেজি অক্ষর বা সংখ্যা দিন, ফাঁকা জায়গা নয়।',
